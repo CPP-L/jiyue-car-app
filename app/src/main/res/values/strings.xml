@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Melodia车机版</string>
+
+    <string name="app_error_network">网络连接失败，请检查网络后重试</string>
+    <string name="app_error_risk_control">网络繁忙，请稍后重试</string>
+    <string name="app_error_unauthorized">请先登录</string>
+    <string name="app_error_parse">数据解析失败</string>
+    <string name="app_error_biz_default">操作失败，请重试</string>
+    <string name="recognition_tile_label">识曲</string>
+
+    <string name="widget_playback_label">播放控制</string>
+    <string name="widget_playback_description">在桌面控制播放</string>
+    <string name="widget_lyric_label">歌词</string>
+    <string name="widget_lyric_description">在桌面显示当前歌词</string>
+    <string name="widget_daily_label">每日推荐</string>
+    <string name="widget_daily_description">网易云每日推荐与心动模式</string>
+    <string name="widget_daily_play">播放日推</string>
+    <string name="widget_daily_heart">心动模式</string>
+</resources>

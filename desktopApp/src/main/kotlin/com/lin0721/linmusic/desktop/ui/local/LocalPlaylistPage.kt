@@ -1,0 +1,493 @@
+package com.lin0721.linmusic.desktop.ui.local
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.player.PlayMode
+import com.lin0721.linmusic.core.player.PlaybackController
+import com.lin0721.linmusic.desktop.data.local.LOCAL_ALL_TRACKS_ID
+import com.lin0721.linmusic.desktop.data.local.LOCAL_DOWNLOADS_ID
+import com.lin0721.linmusic.desktop.data.local.LocalPlaylistSummary
+import com.lin0721.linmusic.desktop.data.local.LocalScanState
+import com.lin0721.linmusic.desktop.data.local.LocalTrack
+import com.lin0721.linmusic.desktop.ui.cloud.CloudMusicActions
+import com.lin0721.linmusic.desktop.ui.cloud.uploadFiles
+import com.lin0721.linmusic.desktop.ui.components.Cover
+import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
+import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
+import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
+import com.lin0721.linmusic.desktop.ui.components.MenuDivider
+import com.lin0721.linmusic.desktop.ui.components.MenuItem
+import com.lin0721.linmusic.desktop.ui.components.SimpleMenuItem
+import com.lin0721.linmusic.desktop.ui.components.SubMenuItem
+import com.lin0721.linmusic.desktop.ui.components.uiSpring
+import com.lin0721.linmusic.desktop.ui.components.uiTween
+import com.lin0721.linmusic.desktop.ui.palette.FallbackCoverPalette
+import com.lin0721.linmusic.desktop.ui.palette.extractCoverPaletteFromUrl
+import com.lin0721.linmusic.desktop.ui.palette.headerCoverBackground
+import com.lin0721.linmusic.desktop.ui.playlist.ActionIcon
+import com.lin0721.linmusic.desktop.ui.playlist.PlayCircleButton
+import com.lin0721.linmusic.desktop.ui.playlist.PlaylistPill
+import com.lin0721.linmusic.desktop.ui.playlist.PlaylistSearchBox
+import com.lin0721.linmusic.desktop.ui.playlist.PlaylistSortMenu
+import com.lin0721.linmusic.desktop.ui.playlist.PlaylistStickyBar
+import com.lin0721.linmusic.desktop.ui.playlist.TrackColumnHeader
+import com.lin0721.linmusic.desktop.ui.playlist.scrolledPast
+import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
+import com.lin0721.linmusic.desktop.ui.shell.SongActionSources
+import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
+import com.lin0721.linmusic.desktop.ui.track.LocalLikeControl
+import com.lin0721.linmusic.desktop.ui.track.TrackListPage
+import com.lin0721.linmusic.desktop.ui.track.TrackRow
+import com.lin0721.linmusic.desktop.ui.track.rememberTrackColumnState
+import com.lin0721.linmusic.feature.playlist.presentation.PlaylistSortKey
+import com.lin0721.linmusic.feature.playlist.presentation.PlaylistSortOrder
+import com.lin0721.linmusic.feature.playlist.presentation.formatTotalDuration
+import kotlinx.coroutines.launch
+import java.io.File
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.MusicNote
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.MoreHoriz
+import com.lin0721.linmusic.core.ui.icons.PushPin
+import com.lin0721.linmusic.core.ui.icons.Refresh
+import com.lin0721.linmusic.core.ui.icons.Upload
+import com.lin0721.linmusic.core.ui.icons.FolderOff
+import com.lin0721.linmusic.core.ui.icons.NewFolder
+
+private const val HERO_DARKEN_FRACTION = 0.35f
+private const val STICKY_BAR_ANIMATION_MS = 200
+private val HeaderPadding = 24.dp
+private val ActionBarVerticalPadding = 16.dp
+private val PlayButtonSize = 56.dp
+private val StickyBarHeight = 64.dp
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LocalPlaylistPage(
+    playlistId: Long,
+    actions: LocalMusicActions,
+    cloud: CloudMusicActions,
+    controller: PlaybackController,
+    songActions: SongActionSources,
+    modifier: Modifier = Modifier
+) {
+    val navigator = LocalDesktopNavigator.current
+    val repository = actions.repository
+    val scope = rememberCoroutineScope()
+    val summaries by repository.summaries.collectAsState()
+    val summary = summaries.firstOrNull { it.id == playlistId }
+    if (summary == null) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(S.desktop.thisPlaylistDoesntExistOrHas, color = DesktopColors.TextGray, fontSize = 14.sp)
+        }
+        return
+    }
+    val library by repository.data.collectAsState()
+    val folders = remember(library, playlistId) { library.playlists.firstOrNull { it.id == playlistId }?.folders.orEmpty() }
+    val tracks by remember(playlistId) { repository.tracksOf(playlistId) }
+        .collectAsState(initial = remember(playlistId) { repository.currentTracks(playlistId) })
+    val scanState by repository.scanState.collectAsState()
+    val loadFailed by repository.loadFailed.collectAsState()
+    val nowPlaying by controller.nowPlaying.collectAsState()
+    val playMode by controller.playMode.collectAsState()
+    val playWhenReady by controller.playWhenReady.collectAsState()
+    val playContext by controller.playContext.collectAsState()
+    val likedLocations by repository.likedLocations.collectAsState()
+
+    var query by remember(playlistId) { mutableStateOf("") }
+    var order by remember(playlistId) { mutableStateOf(PlaylistSortOrder()) }
+    var renaming by remember(playlistId) { mutableStateOf(false) }
+    var removing by remember(playlistId) { mutableStateOf(false) }
+    var editingTrack by remember(playlistId) { mutableStateOf<LocalTrack?>(null) }
+    var matchingTrack by remember(playlistId) { mutableStateOf<LocalTrack?>(null) }
+
+    val rows = remember(tracks) { tracks.map { LocalTrackRowModel(it.toDisplayTrack(repository.coverUri(it)), it) } }
+    val shown = remember(rows, query, order) { filterAndSortLocalRows(rows, query, order) }
+    val isEditableUserPlaylist = playlistId > 0L && !summary.isSystem
+    val isThisContext = playContext == actions.playContext(playlistId)
+    val isShuffleActive = playMode == PlayMode.SHUFFLE
+
+    val playFrom: (LocalTrackRowModel) -> Unit = { row ->
+        val list = shown.map { it.track }
+        if (isShuffleActive) {
+            actions.playTracks(playlistId, listOf(row.track) + list.filterNot { it.path == row.track.path }.shuffled(), 0)
+        } else {
+            actions.playTracks(playlistId, list, list.indexOfFirst { it.path == row.track.path })
+        }
+    }
+    val onPlayClick: () -> Unit = {
+        when {
+            isThisContext -> controller.togglePlayPause()
+            shown.isEmpty() -> navigator.showMessage(AppI18n.current.desktop.playlistEmptyToast)
+            else -> {
+                val list = shown.map { it.track }
+                actions.playTracks(playlistId, if (isShuffleActive) list.shuffled() else list, 0)
+            }
+        }
+    }
+    val addFolder: () -> Unit = { scope.launch { pickMusicFolder()?.let { repository.addFolder(playlistId, it) } } }
+    val addFiles: () -> Unit = {
+        scope.launch { pickAudioFiles().takeIf { it.isNotEmpty() }?.let { repository.addFiles(playlistId, it) } }
+    }
+
+    var heroBase by remember(playlistId) { mutableStateOf(FallbackCoverPalette.base) }
+    LaunchedEffect(summary.coverUri) {
+        summary.coverUri?.let { heroBase = extractCoverPaletteFromUrl(it).base }
+    }
+    val heroColor by animateColorAsState(
+        headerCoverBackground(heroBase, HERO_DARKEN_FRACTION), uiSpring(), label = "localPlaylistHero"
+    )
+
+    val listState = rememberLazyListState()
+    val columnState = rememberTrackColumnState(TrackListPage.LOCAL_PLAYLIST, showAdded = false)
+    val density = LocalDensity.current
+    val barHeightPx = with(density) { StickyBarHeight.roundToPx() }
+    val playButtonBottomPx = with(density) { (ActionBarVerticalPadding + PlayButtonSize).roundToPx() }
+    // 恢复页面现场时列表直接停在中间，大标题不会再测一次，高度要随现场保存
+    var heroHeightPx by rememberSaveable(playlistId) { mutableIntStateOf(0) }
+    var headerHeightPx by rememberSaveable(playlistId) { mutableIntStateOf(0) }
+    val showTitleBar by remember(barHeightPx) {
+        derivedStateOf { heroHeightPx > 0 && listState.scrolledPast(heroHeightPx - barHeightPx) }
+    }
+    val showPlayButton by remember(barHeightPx, playButtonBottomPx) {
+        derivedStateOf { heroHeightPx > 0 && listState.scrolledPast(heroHeightPx + playButtonBottomPx - barHeightPx) }
+    }
+
+    HoverScrollbarBox(listState, horizontalState = columnState.scrollState) {
+        LazyColumn(state = listState, modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(key = "header") {
+                Column(
+                    Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }
+                        .background(Brush.verticalGradient(listOf(heroColor, DesktopColors.PageFill)))
+                ) {
+                    Box(Modifier.onSizeChanged { heroHeightPx = it.height }) {
+                        LocalPlaylistHero(summary, tracks, folders)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = HeaderPadding, vertical = ActionBarVerticalPadding),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayCircleButton(PlayButtonSize, 24.dp, isThisContext && playWhenReady, onPlayClick)
+                        ActionIcon(
+                            MelodiaIcons.Shuffle,
+                            if (isShuffleActive) S.desktop.shuffleOnToast else S.desktop.shuffleOffToast,
+                            tint = if (isShuffleActive) DesktopColors.Accent else DesktopColors.TextGray,
+                            onClick = controller::toggleShuffle
+                        )
+                        LocalPlaylistMoreMenu(
+                            summary = summary,
+                            folders = folders,
+                            onPlayNextAll = {
+                                actions.addToPlayNext(shown.map { it.track })
+                                navigator.showMessage(if (shown.isEmpty()) AppI18n.current.desktop.playlistEmptyToast else AppI18n.current.playlist.toastAddedToPlayNext)
+                            },
+                            onUploadAll = { uploadFiles(cloud, navigator, shown.map { File(it.track.path) }) },
+                            onAddFolder = addFolder,
+                            onAddFiles = addFiles,
+                            onRemoveFolder = { repository.removeFolder(playlistId, it) },
+                            onRescan = repository::rescan,
+                            onTogglePin = { repository.setPinned(playlistId, !summary.isPinned) },
+                            onRename = { renaming = true },
+                            onRemove = { removing = true }
+                        )
+                        Spacer(Modifier.weight(1f))
+                        PlaylistSearchBox(query) { query = it }
+                        PlaylistSortMenu(order, showAdded = false) { key ->
+                            order = if (key == PlaylistSortKey.CUSTOM) PlaylistSortOrder() else PlaylistSortOrder(key, true)
+                        }
+                    }
+                    if (isEditableUserPlaylist) {
+                        Row(
+                            Modifier.padding(start = HeaderPadding, end = HeaderPadding, bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PlaylistPill(MelodiaIcons.NewFolder, S.desktop.addFolderMenuAction, addFolder)
+                            PlaylistPill(MelodiaIcons.MusicNote, S.social.listenTogether.addSongsAction, addFiles)
+                        }
+                    }
+                    (scanState as? LocalScanState.Scanning)?.let { scanning ->
+                        Row(
+                            Modifier.padding(start = HeaderPadding, end = HeaderPadding, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(Modifier.size(14.dp), color = DesktopColors.TextGray, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(S.desktop.localScanProgress(scanning.done, scanning.total), color = DesktopColors.TextGray, fontSize = 12.sp)
+                        }
+                    }
+                    if (loadFailed) {
+                        Text(
+                            S.desktop.localDbFailedHint,
+                            color = DesktopColors.Error,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = HeaderPadding, end = HeaderPadding, bottom = 12.dp)
+                        )
+                    }
+                }
+            }
+            stickyHeader(key = "columns") {
+                Box(
+                    Modifier.graphicsLayer {
+                        if (headerHeightPx > 0) {
+                            val naturalY = if (listState.firstVisibleItemIndex > 0) 0 else headerHeightPx - listState.firstVisibleItemScrollOffset
+                            translationY = (barHeightPx - naturalY).coerceIn(0, barHeightPx).toFloat()
+                        }
+                    }
+                ) {
+                    TrackColumnHeader(order, showAdded = false, columns = columnState) { order = order.toggled(it) }
+                }
+            }
+            itemsIndexed(shown, key = { _, row -> row.track.path }) { index, row ->
+                val isLocalLiked = repository.isLiked(row.track.path, likedLocations)
+                TrackRow(
+                    index = index,
+                    track = row.display,
+                    localLike = LocalLikeControl(
+                        isLiked = isLocalLiked,
+                        onToggle = { repository.toggleLiked(row.track.path) }
+                    ),
+                    qualitySongId = row.track.songId,
+                    localQualityLevel = row.track.resolvedQuality(),
+                    isCurrent = nowPlaying?.songId == row.track.queueSongId,
+                    onPlay = { playFrom(row) },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                        .then(if (LocalUiMotion.current.enabled) Modifier.animateItem() else Modifier),
+                    columns = columnState,
+                    menuContent = { dismiss ->
+                        LocalTrackMenuItems(
+                            track = row.track,
+                            isLiked = isLocalLiked,
+                            dismiss = dismiss,
+                            onPlay = { playFrom(row) },
+                            onPlayNext = {
+                                actions.addToPlayNext(listOf(row.track))
+                                navigator.showMessage(AppI18n.current.playlist.toastAddedToPlayNext)
+                            },
+                            onToggleLike = { repository.toggleLiked(row.track.path) },
+                            onEditTags = { editingTrack = row.track },
+                            onUpload = { uploadFiles(cloud, navigator, listOf(File(row.track.path))) },
+                            onMatch = if (repository.isDownloadedFile(row.track.path)) {
+                                null
+                            } else {
+                                { matchingTrack = row.track }
+                            },
+                            onRemove = if (isEditableUserPlaylist) {
+                                { repository.removeTracks(playlistId, listOf(row.track.path)) }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                )
+            }
+            if (shown.isEmpty()) {
+                item(key = "empty") {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Text(emptyMessage(playlistId, query), color = DesktopColors.TextGray, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().clipToBounds()) {
+            AnimatedVisibility(
+                visible = showTitleBar,
+                enter = fadeIn(uiTween(STICKY_BAR_ANIMATION_MS)) + slideInVertically(uiTween(STICKY_BAR_ANIMATION_MS)) { -it / 2 },
+                exit = fadeOut(uiTween(STICKY_BAR_ANIMATION_MS)) + slideOutVertically(uiTween(STICKY_BAR_ANIMATION_MS)) { -it / 2 }
+            ) {
+                PlaylistStickyBar(summary.name, heroColor, showPlayButton, isThisContext && playWhenReady, listState, onPlayClick)
+            }
+        }
+    }
+
+    if (renaming) {
+        RenameLocalPlaylistDialog(summary.name, onDismiss = { renaming = false }) { name ->
+            repository.rename(playlistId, name)
+            renaming = false
+        }
+    }
+    editingTrack?.let { track ->
+        LocalTagEditorDialog(track, repository) { editingTrack = null }
+    }
+    matchingTrack?.let { track ->
+        LocalMatchDialog(track, repository) { matchingTrack = null }
+    }
+    if (removing) {
+        RemoveLocalPlaylistDialog(summary.name, onDismiss = { removing = false }) {
+            removing = false
+            repository.removePlaylist(playlistId)
+            navigator.goBack()
+        }
+    }
+}
+
+private fun emptyMessage(playlistId: Long, query: String): String = when {
+    query.isNotBlank() -> AppI18n.current.desktop.localMatchStateNotFound
+    playlistId == LOCAL_DOWNLOADS_ID -> AppI18n.current.desktop.noDownloadedSongsYet
+    playlistId == LOCAL_ALL_TRACKS_ID -> AppI18n.current.desktop.localEmptyTracksAllHint
+    else -> AppI18n.current.desktop.localEmptyTracksPlaylistHint
+}
+
+@Composable
+private fun LocalPlaylistHero(summary: LocalPlaylistSummary, tracks: List<LocalTrack>, folders: List<String>) {
+    val navigator = LocalDesktopNavigator.current
+    val totalMs = tracks.sumOf { it.durationMs }
+    val detail = buildString {
+        append(S.explore.newWorks.trackCountPrefix(tracks.size))
+        if (totalMs > 0) append("，${formatTotalDuration(totalMs)}")
+    }
+    Row(Modifier.fillMaxWidth().padding(HeaderPadding), verticalAlignment = Alignment.Bottom) {
+        Cover(
+            summary.coverUri,
+            200.dp,
+            shape = RoundedCornerShape(6.dp),
+            onClick = summary.coverUri?.takeIf { it.isNotBlank() }?.let { url ->
+                { bounds -> navigator.openCoverPreview(url, summary.name, bounds) }
+            }
+        )
+        Column(Modifier.weight(1f).padding(start = HeaderPadding)) {
+            Text(S.desktop.playlistLocalFallbackTag, color = DesktopColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(
+                summary.name,
+                color = DesktopColors.TextPrimary,
+                fontSize = 48.sp,
+                lineHeight = 56.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+            Text(detail, color = DesktopColors.TextGray, fontSize = 14.sp)
+            if (folders.isNotEmpty()) {
+                Text(
+                    folders.joinToString("、"),
+                    color = DesktopColors.TextGray,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalPlaylistMoreMenu(
+    summary: LocalPlaylistSummary,
+    folders: List<String>,
+    onPlayNextAll: () -> Unit,
+    onUploadAll: () -> Unit,
+    onAddFolder: () -> Unit,
+    onAddFiles: () -> Unit,
+    onRemoveFolder: (String) -> Unit,
+    onRescan: () -> Unit,
+    onTogglePin: () -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val isEditableUserPlaylist = !summary.isBuiltin && !summary.isSystem
+    Box {
+        ActionIcon(MelodiaIcons.MoreHoriz, S.playlist.moreDesc) { expanded = true }
+        DesktopMenu(expanded = expanded, onDismiss = { expanded = false }) {
+            MenuItem(S.desktop.playAllNextAction, icon = MelodiaIcons.Queue, onClick = {
+                expanded = false
+                onPlayNextAll()
+            })
+            MenuItem(S.desktop.uploadAllToCloudAction, icon = MelodiaIcons.Upload, onClick = {
+                expanded = false
+                onUploadAll()
+            })
+            if (isEditableUserPlaylist) {
+                MenuItem(S.desktop.addFolderMenuAction, icon = MelodiaIcons.NewFolder, onClick = {
+                    expanded = false
+                    onAddFolder()
+                })
+                MenuItem(S.desktop.addAudioFilesMenuAction, icon = MelodiaIcons.MusicNote, onClick = {
+                    expanded = false
+                    onAddFiles()
+                })
+                if (folders.isNotEmpty()) {
+                    SubMenuItem(S.desktop.removeFolder, icon = MelodiaIcons.FolderOff) {
+                        folders.forEach { folder ->
+                            SimpleMenuItem(File(folder).name.ifBlank { folder }, onClick = {
+                                expanded = false
+                                onRemoveFolder(folder)
+                            })
+                        }
+                    }
+                }
+                MenuItem(S.localMusic.renameAction, icon = MelodiaIcons.Edit, onClick = {
+                    expanded = false
+                    onRename()
+                })
+            }
+            MenuItem(if (summary.isPinned) S.library.unpinAction else S.desktop.pinPlaylistAction, icon = MelodiaIcons.PushPin, onClick = {
+                expanded = false
+                onTogglePin()
+            })
+            MenuItem(S.desktop.rescanMenuAction, icon = MelodiaIcons.Refresh, onClick = {
+                expanded = false
+                onRescan()
+            })
+            if (isEditableUserPlaylist) {
+                MenuDivider()
+                MenuItem(S.desktop.removePlaylistMenuAction, icon = MelodiaIcons.Delete, danger = true, onClick = {
+                    expanded = false
+                    onRemove()
+                })
+            }
+        }
+    }
+}

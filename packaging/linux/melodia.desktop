@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Melodia
+Comment=Melodia 音乐播放器
+Exec=melodia %U
+Icon=melodia
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+StartupWMClass=Melodia
+StartupNotify=true

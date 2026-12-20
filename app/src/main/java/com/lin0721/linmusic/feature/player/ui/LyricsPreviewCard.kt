@@ -1,0 +1,285 @@
+package com.lin0721.linmusic.feature.player.ui
+
+import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.ui.theme.MelodiaColors
+import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
+import com.lin0721.linmusic.core.ui.theme.rememberImmersiveColors
+import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.player.domain.lyricLineKey
+
+private val LYRICS_CARD_BLUR_RADIUS = 32.dp
+
+private val ShowLyricsButtonTopGap = MelodiaSpacing.md
+
+// 歌词预览区尺寸估算跟滚动定位共用同一套常量，避免两处数值漂移
+private val LyricItemSpacing = 14.dp
+private val LyricItemHeightNoTransEst = 36.dp
+private val LyricItemHeightWithTransEst = 56.dp
+private val LyricItemStride = LyricItemHeightNoTransEst + LyricItemSpacing
+private const val VisibleLyricLines = 4
+// 基准高度按「4 行单语原文」估算；当前行如果换行或带翻译，会在这个基准上动态往高长
+private val LyricsBaseViewportHeight = LyricItemHeightNoTransEst * VisibleLyricLines + LyricItemSpacing * (VisibleLyricLines - 1)
+private val LyricTranslationExtraHeight = 24.dp
+
+// ────────────────────────────────────────────────────────────────────────────
+// 折叠播放页的歌词预览卡（哑光渐变背景 + 自动滚动预览列表 + 底部展开按钮）
+// ────────────────────────────────────────────────────────────────────────────
+@Composable
+fun LyricsCard(
+    lyrics: List<LyricLine>,
+    currentIndex: Int,
+    isLoading: Boolean,
+    base: Color,
+    // 播放中且未被全屏歌词遮住时光斑才游走
+    animateMesh: Boolean,
+    isAmll: Boolean = false,
+    isQrc: Boolean = false,
+    onOpenFullScreen: () -> Unit
+) {
+    val meshPhaseMs = rememberMeshPhaseMs(animateMesh)
+
+    // 铺底与未唱到的歌词颜色跟全屏歌词页同一套配方，随主题深浅变化
+    val immersive = rememberImmersiveColors(base)
+    val fillColor = immersive.fill
+    val darkBlob = immersive.blob
+    val inactiveLyricColor = immersive.inactive
+
+    // 当前行实际换行数，由 LyricsPreview 里当前行 Text 的 onTextLayout 回报，用来动态撑高预览区
+    var currentLineWrapLines by remember { mutableIntStateOf(1) }
+    val hasCurrentTranslation = lyrics.getOrNull(currentIndex)?.translation != null
+    val extraWrapLines = (currentLineWrapLines - 1).coerceAtLeast(0)
+    val targetViewportHeight = LyricsBaseViewportHeight +
+        LyricItemHeightNoTransEst * extraWrapLines +
+        (if (hasCurrentTranslation) LyricTranslationExtraHeight else 0.dp)
+    val animatedViewportHeight by animateDpAsState(
+        targetValue   = targetViewportHeight,
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
+        label         = "lyrics_viewport_height"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.sm)
+            .clip(RoundedCornerShape(InfoCardRadius))
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .blur(LYRICS_CARD_BLUR_RADIUS)
+                .drawBehind {
+                    val baseSize = size.minDimension
+                    // 右下角光斑游走
+                    val phaseMs = meshPhaseMs.longValue
+                    val darkCenterX = meshPingPong(phaseMs, 15000L, 1.20f, 1.35f)
+                    val darkCenterY = meshPingPong(phaseMs, 13000L, 1.20f, 1.35f)
+                    val darkRadiusScale = meshPingPong(phaseMs, 10000L, 0.40f, 0.50f)
+                    drawSingleHueMesh(
+                        fill = fillColor,
+                        darkBlob = darkBlob,
+                        darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
+                        darkRadius = baseSize * darkRadiusScale
+                    )
+                }
+        )
+        val lyricsStrings = S.player.lyrics
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+        ) {
+            Text(
+                lyricsStrings.lyricsPreviewTitle,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (isAmll || isQrc) {
+                Text(
+                    if (isAmll) "TTML" else "QRC",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(MelodiaSpacing.md))
+
+            Box(modifier = Modifier.height(animatedViewportHeight)) {
+                if (isLoading) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                } else {
+                    LyricsPreview(
+                        lyrics = lyrics,
+                        currentIndex = currentIndex,
+                        inactiveColor = inactiveLyricColor,
+                        onCurrentLineLayout = { currentLineWrapLines = it }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(ShowLyricsButtonTopGap))
+
+            PlayerCapsuleButton(text = lyricsStrings.showLyricsButton, onClick = onOpenFullScreen)
+        }
+    }
+}
+
+@Composable
+fun LyricsPreview(
+    lyrics: List<LyricLine>,
+    currentIndex: Int,
+    inactiveColor: Color,
+    onCurrentLineLayout: (Int) -> Unit
+) {
+    val itemSpacingDp = LyricItemSpacing
+    val itemHeightNoDpEst    = LyricItemHeightNoTransEst
+    val itemHeightWithTransDpEst = LyricItemHeightWithTransEst
+    val itemStrideDp      = LyricItemStride
+
+    val density       = LocalDensity.current
+    val lazyListState = rememberLazyListState()
+    var cardHeightPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(currentIndex, lyrics) {
+        // 新歌前奏或歌词重载时当前行尚未开始：回到顶部，否则停在上一首的位置
+        if (currentIndex < 0) {
+            if (lyrics.isNotEmpty()) lazyListState.animateScrollToItem(index = 0, scrollOffset = 0)
+            return@LaunchedEffect
+        }
+        if (currentIndex >= lyrics.size) return@LaunchedEffect
+
+        val cardHeightDp = with(density) { cardHeightPx.toDp() }
+        val linesAboveCentre = (cardHeightDp / 2 / itemStrideDp).toInt()
+
+        if (currentIndex < linesAboveCentre) {
+            lazyListState.animateScrollToItem(index = 0, scrollOffset = 0)
+            return@LaunchedEffect
+        }
+        val hasTranslation   = lyrics[currentIndex].translation != null
+        val itemHeightPx     = with(density) {
+            if (hasTranslation) itemHeightWithTransDpEst.toPx() else itemHeightNoDpEst.toPx()
+        }
+        val centreOffsetPx = -(((cardHeightPx - itemHeightPx) / 2f).toInt())
+        lazyListState.animateScrollToItem(
+            index       = currentIndex,
+            scrollOffset = centreOffsetPx
+        )
+    }
+
+    LazyColumn(
+        state   = lazyListState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .onSizeChanged { cardHeightPx = it.height.toFloat() },
+        verticalArrangement = Arrangement.spacedBy(itemSpacingDp),
+        userScrollEnabled   = false,
+        contentPadding = PaddingValues(top = 0.dp, bottom = with(density) { (cardHeightPx / 2).toDp() })
+    ) {
+        itemsIndexed(items = lyrics, key = ::lyricLineKey) { index, line ->
+            // 纯音乐段的空白占位行不占用预览区域，避免滚动时出现大段空隙
+            if (line.text.isBlank()) return@itemsIndexed
+
+            val isCurrent = index == currentIndex
+            val distance  = kotlin.math.abs(index - currentIndex).coerceAtMost(4)
+
+            val targetScale = if (isCurrent) 1.15f
+                              else (1f - distance * 0.07f).coerceAtLeast(0.85f)
+            val animatedScale by animateFloatAsState(
+                targetValue   = targetScale,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
+                label         = "lyric_scale_$index"
+            )
+
+            val targetAlpha = if (isCurrent) 1f
+                              else (0.85f - distance * 0.12f).coerceAtLeast(0.4f)
+            val animatedAlpha by animateFloatAsState(
+                targetValue   = targetAlpha,
+                animationSpec = tween(300, easing = FastOutSlowInEasing),
+                label         = "lyric_alpha_$index"
+            )
+
+            val targetTransAlpha = if (isCurrent) 0.85f else 0.7f
+            val animatedTransAlpha by animateFloatAsState(
+                targetValue   = targetTransAlpha,
+                animationSpec = tween(300, easing = FastOutSlowInEasing),
+                label         = "lyric_trans_alpha_$index"
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.85f)
+                    .graphicsLayer {
+                        scaleX = animatedScale
+                        scaleY = animatedScale
+                        alpha  = animatedAlpha
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
+            ) {
+                val mainFontSize = if (isCurrent) 20.sp else 18.sp
+                val transFontSize = if (isCurrent) 15.sp else 14.sp
+                Text(
+                    text       = line.text,
+                    fontSize   = mainFontSize,
+                    lineHeight = (mainFontSize.value * 1.35f).sp,
+                    color      = if (isCurrent) MelodiaColors.TextPrimary else inactiveColor,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = LocalMelodiaFonts.current.lyrics,
+                    textAlign  = TextAlign.Start,
+                    onTextLayout = { if (isCurrent) onCurrentLineLayout(it.lineCount) },
+                    modifier   = Modifier.fillMaxWidth()
+                )
+                val translation = line.translation
+                if (translation != null) {
+                    Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
+                    Text(
+                        text      = translation,
+                        fontSize  = transFontSize,
+                        lineHeight = (transFontSize.value * 1.35f).sp,
+                        color     = (if (isCurrent) MelodiaColors.TextPrimary else inactiveColor).copy(alpha = animatedTransAlpha),
+                        fontFamily = LocalMelodiaFonts.current.lyrics,
+                        textAlign = TextAlign.Start,
+                        modifier  = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}

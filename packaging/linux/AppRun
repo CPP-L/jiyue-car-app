@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="$HERE"
+
+# 优先加载 AppImage 内置的 libmpv.so.2 及其非系统依赖
+export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+# 限制 glibc 内存池数量，用户显式设置时以其为准
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+exec "${HERE}/usr/bin/melodia" "$@"

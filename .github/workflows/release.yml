@@ -1,0 +1,467 @@
+name: Release
+
+# 推送 v1.2.3 或 v1.2.3-beta.1/-rc.1 形式的 tag 时触发：Android 与桌面端并行构建，
+# 两端都成功后才创建 GitHub Release，避免发出缺一端安装包的版本。
+# 预发布与正式版 tag 都必须打在 main 上，否则直接失败。
+# 手动运行为演练：按输入的版本号打两端安装包、作为 artifact 留存，不创建 Release
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '演练用版本号，如 1.2.3 或 1.2.3-beta.1（不带 v）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  # 版本号只解析一次，两端构建与发布共用
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+
+    steps:
+      # 校验 tag 所在分支需要完整历史与远端分支
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 从 tag 解析版本号
+        id: version
+        env:
+          DRY_RUN_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          TAG_NAME=${DRY_RUN_VERSION:-${GITHUB_REF_NAME#v}}
+          BASE_VERSION=${TAG_NAME%%-*}
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
+          if ! [[ "$MAJOR" =~ ^[0-9]+$ && "$MINOR" =~ ^[0-9]+$ && "$PATCH" =~ ^[0-9]+$ ]]; then
+            echo "tag 格式不是 vMAJOR.MINOR.PATCH[-beta.N|-rc.N]：$TAG_NAME" >&2
+            exit 1
+          fi
+
+          # 预发布 tag 用 v1.2.3-beta.1 / v1.2.3-rc.1 形式，同一版本号下 beta < rc < 正式版，
+          # 保证 versionCode 严格递增，覆盖安装不会被系统当成降级拒绝
+          if [ "$TAG_NAME" = "$BASE_VERSION" ]; then
+            PRERELEASE=false
+            SUB_CODE=99
+          else
+            PRERELEASE=true
+            SUFFIX=${TAG_NAME#"$BASE_VERSION"-}
+            KIND=${SUFFIX%%.*}
+            NUM=${SUFFIX#*.}
+            if ! [[ "$NUM" =~ ^[0-9]+$ ]]; then
+              echo "预发布 tag 需要形如 v1.2.3-beta.1 的编号：$TAG_NAME" >&2
+              exit 1
+            fi
+            case "$KIND" in
+              beta)
+                if [ "$NUM" -gt 49 ]; then
+                  echo "beta 编号超出上限 49：$NUM" >&2
+                  exit 1
+                fi
+                SUB_CODE=$NUM
+                ;;
+              rc)
+                if [ "$NUM" -gt 48 ]; then
+                  echo "rc 编号超出上限 48：$NUM" >&2
+                  exit 1
+                fi
+                SUB_CODE=$((50 + NUM))
+                ;;
+              *)
+                echo "不支持的预发布类型（仅支持 beta/rc）：$KIND" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+          VERSION_CODE=$(( (MAJOR * 10000 + MINOR * 100 + PATCH) * 100 + SUB_CODE ))
+          echo "name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      # 手动演练没有 tag，按所选分支构建，不做校验
+      - name: 校验 tag 所在分支
+        if: github.event_name == 'push'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag $GITHUB_REF_NAME 指向的提交 $GITHUB_SHA 不在 main 分支上" >&2
+            exit 1
+          fi
+          echo "tag $GITHUB_REF_NAME 位于 main 分支"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # certutil -encode 会在内容前后包一层 -----BEGIN/END CERTIFICATE----- 分隔行，
+      # 这两行不是合法 base64 字符，grep 过滤掉再拼接解码，兼容两种生成方式
+      - name: 写入签名 keystore
+        run: |
+          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" \
+            | grep -v -- '-----BEGIN\|-----END' \
+            | tr -d '\r\n' \
+            | base64 -d > melodia-release.jks
+
+      - name: Release 构建（正式签名）
+        env:
+          RELEASE_STORE_FILE: melodia-release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PreleaseVersionName=${{ needs.version.outputs.name }} \
+            -PreleaseVersionCode=${{ needs.version.outputs.code }} \
+            --no-daemon
+
+      # 四项签名 secret 缺任一项时 build.gradle.kts 会静默退回 debug 签名
+      - name: 校验正式签名生效
+        run: |
+          APK=app/build/outputs/apk/release/Melodia-v${{ needs.version.outputs.name }}-release.apk
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -type d | sort -V | tail -1)/apksigner
+          DN=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate DN')
+          echo "$DN"
+          if echo "$DN" | grep -qi "Android Debug"; then
+            echo "检测到 debug 签名，说明 RELEASE_* 四项 secret 未正确注入，已终止发布" >&2
+            exit 1
+          fi
+
+      - name: 清理 keystore
+        if: always()
+        run: rm -f melodia-release.jks
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: app/build/outputs/apk/release/Melodia-v${{ needs.version.outputs.name }}-release.apk
+          retention-days: 7
+
+  # windows-latest 自带 CMake、VS 2022（编 SMTC 桥接 DLL 与安装/卸载程序）与 WiX 3（打内嵌的 MSI）
+  desktop:
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # libmpv 按 gradle.properties 固定的 Release 下载并校验 SHA256；SMTC 编不出来直接失败
+      - name: 桌面端打包
+        run: |
+          ./gradlew :desktopApp:packageReleaseZip :desktopApp:packageReleaseSetup \
+            -PreleaseVersionName=${{ needs.version.outputs.name }} \
+            -PrequireSmtc=true \
+            -PrequireUninstaller=true \
+            --no-daemon
+
+      - name: 整理安装包
+        run: |
+          OUT=desktopApp/build/compose/binaries/main-release
+          mkdir -p dist
+          cp "$OUT/zip/Melodia-v${{ needs.version.outputs.name }}-windows-x64.zip" dist/
+          cp "$OUT/setup/Melodia-v${{ needs.version.outputs.name }}-windows-x64-setup.exe" dist/
+          ls -l dist
+
+      - name: 上传桌面端安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: dist/*
+          retention-days: 7
+
+  # 两个架构统一在 ubuntu:22.04 容器中构建，保持 glibc 2.35 基线一致
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            appimage_arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            appimage_arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      MPV_VERSION: v0.36.0
+      FFMPEG_VERSION: n6.0.1
+
+    steps:
+      - name: 安装构建与打包依赖
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git xz-utils tar gzip file \
+            fakeroot binutils dpkg-dev \
+            build-essential pkg-config ninja-build python3 python3-pip nasm \
+            libssl-dev libass-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-6 libxext6 libxi6 libxrender1 libxtst6 libfreetype6 libfontconfig1 libasound2
+          rm -rf /var/lib/apt/lists/*
+          # 22.04 自带 meson 0.61 低于 mpv 要求的 0.62
+          pip3 install --no-cache-dir meson==1.4.1
+
+      - uses: actions/checkout@v4
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 缓存精简 libmpv.so.2
+        id: mpv-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/libmpv
+          key: mpv-audio-${{ matrix.arch }}-${{ env.MPV_VERSION }}-${{ env.FFMPEG_VERSION }}-ubuntu22.04-${{ hashFiles('packaging/linux/build-libmpv.sh') }}
+
+      - name: 构建仅音频 libmpv.so.2
+        if: steps.mpv-cache.outputs.cache-hit != 'true'
+        run: bash packaging/linux/build-libmpv.sh .cache/libmpv
+
+      - name: 构建 deb 与 release 分发目录
+        run: |
+          # 按需配置跳过 :app，容器里没有 Android SDK 与 NDK
+          ./gradlew :desktopApp:packageReleaseDeb :desktopApp:createReleaseDistributable \
+            -PreleaseVersionName=${{ needs.version.outputs.name }} \
+            --configure-on-demand \
+            --no-daemon
+
+      - name: 下载静态 runtime 版 appimagetool
+        run: |
+          curl -fsSL \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage" \
+            -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+
+      - name: 组装 deb 与 AppImage 产物
+        env:
+          APPIMAGETOOL: /tmp/appimagetool
+        run: |
+          VERSION="${{ needs.version.outputs.name }}"
+          ARCH="${{ matrix.arch }}"
+          OUT="desktopApp/build/compose/binaries/main-release"
+          mkdir -p dist
+
+          DEB_SRC="$(find "$OUT/deb" -maxdepth 1 -name '*.deb' | head -n 1)"
+          if [ -z "$DEB_SRC" ]; then
+            echo "未找到 jpackage 生成的 deb 文件" >&2
+            exit 1
+          fi
+          cp "$DEB_SRC" "dist/Melodia-v${VERSION}-linux-${ARCH}.deb"
+
+          bash packaging/linux/assemble-appimage.sh \
+            "$OUT/app/Melodia" \
+            .cache/libmpv \
+            "${{ matrix.appimage_arch }}" \
+            "dist/Melodia-v${VERSION}-linux-${ARCH}.AppImage"
+
+          ls -lh dist
+
+      - name: 上传 Linux 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
+  aur-pkgbuild:
+    needs: [version, linux]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载 Linux deb 产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: linux-artifacts
+          merge-multiple: true
+
+      - name: 生成 AUR PKGBUILD
+        run: |
+          VERSION="${{ needs.version.outputs.name }}"
+          mkdir -p dist
+          bash packaging/aur/render-pkgbuild.sh \
+            "$VERSION" \
+            "linux-artifacts/Melodia-v${VERSION}-linux-x64.deb" \
+            "linux-artifacts/Melodia-v${VERSION}-linux-arm64.deb" \
+            "dist/PKGBUILD"
+          cat dist/PKGBUILD
+
+      - name: 上传 AUR PKGBUILD
+        uses: actions/upload-artifact@v4
+        with:
+          name: aur-pkgbuild
+          path: dist/PKGBUILD
+          retention-days: 7
+
+  publish:
+    needs: [version, android, desktop, linux, aur-pkgbuild]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      # 生成分类日志需要完整提交历史和全部 tag，checkout 默认浅克隆（depth=1）拿不到
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载两端安装包
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # 按 scope 分端、再按 conventional commits 前缀分类；android 与 desktop/installer 之外的 scope 归双端通用
+      - name: 生成分类日志
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 按版本号排序取上一个 tag：预发布取紧邻的上一个 tag，正式版跳过预发布取上一个正式版
+          TAGS=$(git -c versionsort.suffix=- tag --list 'v*.*.*' --sort=-v:refname)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            CANDIDATES="$TAGS"
+          else
+            CANDIDATES=$(printf '%s\n' "$TAGS" | grep -v -- '-' || true)
+          fi
+          PREV_TAG=$(printf '%s\n' "$CANDIDATES" | awk -v cur="$GITHUB_REF_NAME" 'found { print; exit } $0 == cur { found = 1 }')
+          RANGE="HEAD"
+          [ -n "$PREV_TAG" ] && RANGE="$PREV_TAG..HEAD"
+
+          declare -A TITLES=(
+            [feat]="✨ 新功能" [fix]="🐛 修复" [refactor]="♻️ 重构"
+            [perf]="⚡ 性能" [docs]="📝 文档" [test]="✅ 测试"
+            [build]="📦 构建" [ci]="🔧 CI" [chore]="🧹 杂项" [style]="🎨 样式"
+            [other]="📌 其他"
+          )
+          ORDER=(feat fix refactor perf build docs test ci chore style other)
+          declare -A PLATFORM_TITLES=(
+            [android]="📱 Android" [desktop]="💻 桌面端" [common]="🔄 双端通用"
+          )
+          PLATFORMS=(android desktop common)
+          declare -A BUCKETS
+          CONVENTIONAL='^([a-z]+)(\(([^)]*)\))?!?:[[:space:]]*(.*)$'
+
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            TYPE=other
+            SCOPE=""
+            DESC="$line"
+            if [[ "$line" =~ $CONVENTIONAL ]]; then
+              SCOPE="${BASH_REMATCH[3]}"
+              DESC="${BASH_REMATCH[4]}"
+              if [ -n "${TITLES[${BASH_REMATCH[1]}]:-}" ]; then
+                TYPE="${BASH_REMATCH[1]}"
+              fi
+            fi
+            case "$SCOPE" in
+              android) PLATFORM=android ;;
+              desktop|installer) PLATFORM=desktop ;;
+              *) PLATFORM=common ;;
+            esac
+            KEY="$PLATFORM:$TYPE"
+            BUCKETS[$KEY]="${BUCKETS[$KEY]:-}"$'\n'"- $DESC"
+          done < <(git log "$RANGE" --no-merges --pretty=format:'%s')
+
+          # 贡献者登录名取自 GitHub 关联账号，release 页面会把 @用户名 渲染成头像
+          CONTRIBUTORS=""
+          if [ -n "$PREV_TAG" ]; then
+            CONTRIBUTORS=$(gh api --paginate \
+              "repos/${{ github.repository }}/compare/$PREV_TAG...${GITHUB_REF_NAME}" \
+              --jq '.commits[].author.login // empty' 2>/dev/null \
+              | grep -v '\[bot\]$' | sort -fu || true)
+          fi
+
+          {
+            for p in "${PLATFORMS[@]}"; do
+              HAS=false
+              for t in "${ORDER[@]}"; do
+                [ -n "${BUCKETS[$p:$t]:-}" ] && HAS=true && break
+              done
+              $HAS || continue
+              echo "## ${PLATFORM_TITLES[$p]}"
+              echo ""
+              for t in "${ORDER[@]}"; do
+                if [ -n "${BUCKETS[$p:$t]:-}" ]; then
+                  echo "### ${TITLES[$t]}"
+                  echo "${BUCKETS[$p:$t]}"
+                  echo ""
+                fi
+              done
+            done
+            echo "## 📥 安装说明"
+            echo ""
+            echo "### 📱 Android"
+            echo "- Android 8.0 及以上，下载 \`Melodia-v${{ needs.version.outputs.name }}-release.apk\` 安装"
+            echo ""
+            echo "### 💻 桌面端"
+            echo "- **Windows**（10 及以上 64 位）：提供安装程序（setup.exe）与免安装 zip"
+            echo "- 安装程序支持静默安装：\`setup.exe /S [/allusers] [/nodesktop] [/autostart] [/run] [/D=安装目录]\`"
+            echo "- 安装包暂未做代码签名，首次运行若出现 SmartScreen 提示，点击「更多信息」→「仍要运行」即可"
+            echo "- **Linux**（x64 / arm64）："
+            echo "  - Ubuntu 24.04 / Debian 12 及以上可下载 \`.deb\` 安装（依赖系统 \`libmpv2\`）"
+            echo "  - Ubuntu 22.04 及其他发行版可下载 \`.AppImage\` 直接运行（内置精简 \`libmpv.so.2\`）"
+            echo "  - Arch Linux 可使用附件中的 \`PKGBUILD\` 安装（\`melodia-bin\`）"
+            echo ""
+            if [ -n "$CONTRIBUTORS" ]; then
+              echo "## 👥 贡献者"
+              echo ""
+              echo "$CONTRIBUTORS" | sed 's/^/@/' | paste -sd ' ' -
+              echo ""
+            fi
+            if [ -n "$PREV_TAG" ]; then
+              echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$PREV_TAG...${GITHUB_REF_NAME}"
+            fi
+          } > release-notes.md
+
+          cat release-notes.md
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          body_path: release-notes.md
+          prerelease: ${{ needs.version.outputs.prerelease }}
+          files: dist/*

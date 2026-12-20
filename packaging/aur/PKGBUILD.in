@@ -1,0 +1,44 @@
+# Maintainer: LinYU <guitaoluo97@gmail.com>
+pkgname=melodia-bin
+pkgver=@PKGVER@
+_relver=@RELVER@
+pkgrel=1
+pkgdesc="Melodia 音乐播放器"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ShuiGongYU/Melodia"
+license=('GPL-3.0-only')
+depends=(
+  'alsa-lib'
+  'hicolor-icon-theme'
+  'libpulse'
+  'libx11'
+  'libxext'
+  'mpv'
+  'noto-fonts-cjk'
+  'xdg-utils'
+)
+provides=('melodia')
+conflicts=('melodia')
+options=('!strip')
+source_x86_64=("Melodia-v${_relver}-linux-x64.deb::${url}/releases/download/v${_relver}/Melodia-v${_relver}-linux-x64.deb")
+source_aarch64=("Melodia-v${_relver}-linux-arm64.deb::${url}/releases/download/v${_relver}/Melodia-v${_relver}-linux-arm64.deb")
+sha256sums_x86_64=('@SHA256_X86_64@')
+sha256sums_aarch64=('@SHA256_AARCH64@')
+
+package() {
+  local deb_arch="x64"
+  if [[ "$CARCH" == "aarch64" ]]; then
+    deb_arch="arm64"
+  fi
+  bsdtar -xf "${srcdir}/Melodia-v${_relver}-linux-${deb_arch}.deb" data.tar.*
+  bsdtar -xf data.tar.* -C "$pkgdir"
+
+  # deb 的 postinst 不会执行，入口脚本与桌面文件在这里补上
+  install -d "${pkgdir}/usr/bin"
+  printf '%s\n' '#!/bin/sh' \
+    'export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"' \
+    'exec /opt/melodia/bin/Melodia "$@"' > "${pkgdir}/usr/bin/melodia"
+  chmod 755 "${pkgdir}/usr/bin/melodia"
+  install -Dm644 "${pkgdir}/opt/melodia/lib/melodia-Melodia.desktop" \
+    "${pkgdir}/usr/share/applications/melodia-Melodia.desktop"
+}

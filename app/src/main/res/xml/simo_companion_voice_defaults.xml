@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-defaults revision="4">
+    <locale tag="default" name="Melodia">
+        <alias value="Melodia车机版" />
+        <alias value="天蓝" />
+    </locale>
+    <locale tag="zh" name="Melodia">
+        <alias value="Melodia车机版" />
+        <alias value="天蓝" />
+    </locale>
+    <locale tag="zh-cn" name="Melodia">
+        <alias value="Melodia车机版" />
+        <alias value="天蓝" />
+    </locale>
+    <locale tag="en" name="Melodia" />
+</voice-defaults>

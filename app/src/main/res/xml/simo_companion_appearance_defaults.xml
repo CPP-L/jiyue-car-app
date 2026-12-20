@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<companion-appearance
+    schemaVersion="1"
+    revision="4"
+    transparentWindow="true"
+    backgroundOpacityPercent="12"
+    surfaceOpacityPercent="52"
+    contentLeftPaddingDp="0"
+    contentRightPaddingDp="0" />
