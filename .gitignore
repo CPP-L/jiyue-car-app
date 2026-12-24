@@ -36,6 +36,7 @@ local.properties
 *.jar
 
 !gradle/wrapper/gradle-wrapper.jar
+!app/libs/simo-companion-sdk-1.2.1.aar
 
 # 性能分析与内存快照
 captures/
