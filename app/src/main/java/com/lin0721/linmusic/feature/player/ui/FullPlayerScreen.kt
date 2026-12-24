@@ -660,9 +660,6 @@ private fun FullPlayerScreenContent(
     }
     val qualityDisplay = rememberPlaybackInfoDisplay(viewModel, currentTrack.mediaId, podcast.isPodcast)
     val qualityLabel = qualityDisplay?.label
-    LaunchedEffect(qualityDisplay == null) {
-        if (qualityDisplay == null) showQualityDetailSheet = false
-    }
     val rawCoverUrl = normalizeFullPlayerCoverUrl(
         currentTrack.artworkUri.orEmpty()
     )
@@ -1058,7 +1055,14 @@ private fun FullPlayerScreenContent(
             lightToDarkFractionProvider = if (outerIsDark || isCoverBackdrop(CoverGroup.PLAYER)) null else ({ dynamicCoverProgress.value })
         )
 
-        if (allowMvBackground && (mvBackgroundEnabled || keepMvBackground)) {
+        var allowDeferredMvMount by remember { mutableStateOf(false) }
+        LaunchedEffect(allowMvBackground, mvBackgroundEnabled, keepMvBackground) {
+            if (allowMvBackground && (mvBackgroundEnabled || keepMvBackground) && !allowDeferredMvMount) {
+                kotlinx.coroutines.delay(500L)
+                allowDeferredMvMount = true
+            }
+        }
+        if (allowDeferredMvMount && allowMvBackground && (mvBackgroundEnabled || keepMvBackground)) {
             DynamicCoverBackground(
                 videoUrl = mvUrl,
                 cacheKey = mvCacheKey,
@@ -1189,11 +1193,13 @@ private fun FullPlayerScreenContent(
                         null
                     }
                 }
+                val shouldCaptureHaze = pluginFullLayout?.hasCustomBackdrop != true &&
+                    (isLyricsFullScreen || lyricsBackDismissState.fraction > 0f || lyricsCoverage.isCovering)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (pluginFullLayout?.hasCustomBackdrop != true) Modifier.haze(hazeState) else Modifier)
+                        .then(if (shouldCaptureHaze) Modifier.haze(hazeState) else Modifier)
                         // 全屏歌词完整盖住且未处于返回跟手时整页不可见，跳过绘制；开始跟手缩小时立即恢复绘制以透出底层播放页
                         .drawWithContent {
                             if (!lyricsCoverage.isCovering || lyricsBackDismissState.fraction > 0f) drawContent()
@@ -1374,10 +1380,12 @@ private fun FullPlayerScreenContent(
                 }
 
             // 插件去掉宿主顶栏，且布局（含各变体）里没有一定看得见的收起按钮时，在左上角补一个
-            val wideHeaderHidden = pluginWideLayout?.frame?.header == LayoutHeader.NONE
-            val wideNeedsCollapse = wideHeaderHidden && pluginWideLayout != null &&
-                (listOf(pluginWideLayout.root) + pluginWideLayout.variants.map { it.root }).any { root ->
-                    pluginWideLayout.hostContent || !root.reliablyShows { it.type == LayoutNodeType.COLLAPSE_BUTTON }
+            val wideLayout = pluginWideLayout
+            val wideHeaderHidden = wideLayout?.frame?.header == LayoutHeader.NONE
+            val wideNeedsCollapse = wideLayout != null &&
+                wideLayout.frame.header == LayoutHeader.NONE &&
+                (listOf(wideLayout.root) + wideLayout.variants.map { it.root }).any { root ->
+                    wideLayout.hostContent || !root.reliablyShows { it.type == LayoutNodeType.COLLAPSE_BUTTON }
                 }
             FullPlayerWideLayout(
                 showSourceBar = !wideHeaderHidden,
@@ -1671,7 +1679,8 @@ private fun FullPlayerScreenContent(
             onSpeedDismiss = { showSpeedSheet = false },
             personalFmMode = personalFmMode,
             showPersonalFmModeSheet = showPersonalFmModeSheet,
-            qualityDetail = if (showQualityDetailSheet) qualityDisplay else null,
+            showQualitySheet = showQualityDetailSheet,
+            qualityDetail = qualityDisplay,
             onQualityDetailDismiss = { showQualityDetailSheet = false },
             onToggleMiniLyric = viewModel::toggleMiniLyric,
             onToggleMvBackground = viewModel::toggleMvBackground,

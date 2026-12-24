@@ -56,6 +56,7 @@ fun FullPlayerSheets(
     onSpeedDismiss: () -> Unit = {},
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
     showPersonalFmModeSheet: Boolean = false,
+    showQualitySheet: Boolean = false,
     qualityDetail: PlaybackQualityDisplay? = null,
     onQualityDetailDismiss: () -> Unit = {},
     onToggleMiniLyric: (Boolean) -> Unit = {},
@@ -208,7 +209,7 @@ fun FullPlayerSheets(
         )
     }
 
-    if (qualityDetail != null) {
+    if (showQualitySheet) {
         PlaybackQualityDetailSheet(
             display = qualityDetail,
             onDismiss = onQualityDetailDismiss

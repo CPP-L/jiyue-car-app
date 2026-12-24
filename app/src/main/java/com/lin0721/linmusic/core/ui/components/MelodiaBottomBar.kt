@@ -802,10 +802,11 @@ fun MelodiaNavigationBar(
     val hasBackdrop = !expanded && MelodiaColors.HasBackdrop
     Surface(
         color = when {
-            expanded -> MelodiaColors.Surface
+            expanded -> MelodiaColors.Surface.copy(alpha = if (MelodiaColors.IsDark) 0.90f else 0.94f)
             hasBackdrop || transparentBackground -> Color.Transparent
             else -> MelodiaColors.NavigationBar
         },
+        shadowElevation = if (expanded) 4.dp else 0.dp,
         shape = if (expanded) RoundedCornerShape(InfoCardRadius) else RectangleShape,
         modifier = modifier
             .fillMaxWidth()
@@ -821,7 +822,11 @@ fun MelodiaNavigationBar(
                 if (expanded) {
                     Modifier
                         .fillMaxHeight()
-                        .border(0.5.dp, if (MelodiaColors.IsDark) MelodiaColors.TextPrimary.copy(alpha = 0.14f) else MelodiaColors.Outline, RoundedCornerShape(InfoCardRadius))
+                        .border(
+                            0.75.dp,
+                            if (MelodiaColors.IsDark) MelodiaColors.TextPrimary.copy(alpha = 0.16f) else MelodiaColors.Outline,
+                            RoundedCornerShape(InfoCardRadius)
+                        )
                 } else {
                     Modifier
                 }

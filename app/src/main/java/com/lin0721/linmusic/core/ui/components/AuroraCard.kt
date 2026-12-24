@@ -73,8 +73,12 @@ fun AuroraCardBackground(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
     var isOnScreen by remember { mutableStateOf(true) }
-    val shouldAnimate = motionEnabled && isStarted && isOnScreen
+    val shouldAnimate = !isCarEnv && motionEnabled && isStarted && isOnScreen
 
     val phasePrimary: State<Float>
     val phaseSecondary: State<Float>
@@ -103,7 +107,7 @@ fun AuroraCardBackground(
         phaseSecondary = remember { mutableFloatStateOf(0.5f) }
     }
 
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val supportsBlur = !isCarEnv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     Box(
         modifier = modifier

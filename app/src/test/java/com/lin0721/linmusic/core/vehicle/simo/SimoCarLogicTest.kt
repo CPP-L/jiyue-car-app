@@ -141,4 +141,44 @@ class SimoCarLogicTest {
         assertFalse(shouldClearLyricsOnTrackChange(mediaId = "1001", lastMediaId = "1001"))
         assertFalse(shouldClearLyricsOnTrackChange(mediaId = "", lastMediaId = "1001"))
     }
+
+    @Test
+    fun `对齐悦听 PLAYBACK_CAPS 含 SEARCH=128 且过滤非 http 封面`() {
+        assertEquals(90047, SimoCompanionManager.PLAYBACK_CAPS)
+        assertEquals("https://p1.music.126.net/a.jpg", filterHttpArtUri(" https://p1.music.126.net/a.jpg "))
+        assertEquals("http://example.com/a.png", filterHttpArtUri("http://example.com/a.png"))
+        assertEquals("", filterHttpArtUri("content://media/external/audio/1"))
+        assertEquals("", filterHttpArtUri("file:///sdcard/cover.jpg"))
+    }
+
+    @Test
+    fun `PlayPermit 严格拒绝过期 session 播放命令并过滤不在行文本内的词`() {
+        val permit = PlayPermit()
+        permit.beforePlay(Runnable { })
+        val reqId = permit.beginRequest()!!
+        permit.grant(reqId, "session-new")
+        assertTrue(permit.allowCommandPlay("session-new"))
+        assertFalse(permit.allowCommandPlay("session-old"))
+
+        val track = buildSanitizedTimedTextTrack(
+            mediaId = "99",
+            lines = listOf(
+                LyricLine(
+                    timeMs = 1000L,
+                    durationMs = 2000L,
+                    text = "你好世界",
+                    words = listOf(
+                        WordInfo("你好", 0L, 500L),
+                        WordInfo("幽灵词", 500L, 300L),
+                        WordInfo("世界", 800L, 500L)
+                    )
+                )
+            ),
+            songDurationMs = 120_000L,
+            revision = 1L
+        )
+        assertEquals(2, track.lines[0].words.size)
+        assertEquals("你好", track.lines[0].words[0].text)
+        assertEquals("世界", track.lines[0].words[1].text)
+    }
 }

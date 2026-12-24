@@ -409,6 +409,13 @@ fun MelodiaApp() {
         }
     }
 
+    // 响应小宇宙「打开搜索」指令（对齐悦听 + SEARCH=128）
+    LaunchedEffect(Unit) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.openSearchRequests.collect {
+            navigation.openSearch()
+        }
+    }
+
     // 听歌识曲全屏覆盖层，盖住底栏与迷你播放条
     var showRecognition by remember { mutableStateOf(false) }
     val playbackRecognitionState: PlaybackRecognitionState = koinInject()
@@ -505,6 +512,7 @@ fun MelodiaApp() {
     // 让位态（宽度、页面密度、卡片边距、底栏长度同时到位）。收起时先在面板遮挡下切回全宽，再让面板缩回迷你条
     val panelRise = remember { Animatable(0f) }
     var isPanelDocked by remember { mutableStateOf(false) }
+    var snapNextPanelOpen by remember { mutableStateOf(false) }
     // 面板铺满全屏：由面板左上角的侧栏按钮切换；面板收起或离开 Expanded 时一并退出
     var isPanelFullscreen by remember { mutableStateOf(false) }
     val panelFullscreen = remember { Animatable(0f) }
@@ -544,17 +552,24 @@ fun MelodiaApp() {
                     isPanelFullscreen = false
                     isPanelExpanded = false
                     isPanelDocked = false
+                    snapNextPanelOpen = false
                     panelRise.snapTo(0f)
                 }
                 PanelRiseIntent.Close -> {
                     riseBackPhase = PanelBackPhase.Idle
                     isPanelFullscreen = false
                     isPanelDocked = false
+                    snapNextPanelOpen = false
                     panelRise.animateTo(0f, latestMotion.spec(PanelRiseSpec))
                 }
                 PanelRiseIntent.Open -> {
                     riseBackPhase = PanelBackPhase.Idle
-                    panelRise.animateTo(1f, latestMotion.spec(PanelRiseSpec))
+                    if (snapNextPanelOpen) {
+                        snapNextPanelOpen = false
+                        panelRise.snapTo(1f)
+                    } else {
+                        panelRise.animateTo(1f, latestMotion.spec(PanelRiseSpec))
+                    }
                     isPanelDocked = true
                 }
                 is PanelRiseIntent.Seek -> {
@@ -648,6 +663,7 @@ fun MelodiaApp() {
     var carPanelAutoOpened by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(usePanel, isJiyueCarEnv, sidePlayerPinned, contentLayerWidth) {
         if (usePanel && isJiyueCarEnv && sidePlayerPinned && !carPanelAutoOpened && contentLayerWidth > 0.dp) {
+            snapNextPanelOpen = true
             isPanelExpanded = true
             carPanelAutoOpened = true
         }

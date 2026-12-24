@@ -222,7 +222,7 @@
                 android:value="1" />
             <meta-data
                 android:name="kmp.buquee.simo.companion.playback.CAPABILITIES"
-                android:value="89919" />
+                android:value="90047" />
             <meta-data
                 android:name="kmp.buquee.simo.companion.playback.SUPPORTED_PLAY_MODES"
                 android:value="28" />

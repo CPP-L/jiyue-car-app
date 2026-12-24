@@ -58,6 +58,7 @@ class CrossfadePlayer(
 
     private var pendingIncoming: ExoPlayer? = null
     private var pendingFuture: SettableFuture<Unit>? = null
+    private var pendingGeneration = 0L
     private var pendingFadeMs = 0L
     private var pendingGain = 1f
 
@@ -71,6 +72,15 @@ class CrossfadePlayer(
     private var fadeInDurationMs = 0L
     private var isFadingIn = false
 
+    // 导航播报/小宇宙 DUCK 音量包络（0.30f / 1.0f，120ms 平滑过渡，与淡入/交叉淡化乘法叠加）
+    private var activeEnvelopeGain = 1f
+    private var outgoingEnvelopeGain = 1f
+    private var duckGain = 1f
+    private var duckStartGain = 1f
+    private var duckTargetGain = 1f
+    private var duckStartElapsedMs = 0L
+    private val duckDurationMs = 120L
+
     private var trackGain = 1f
 
     private val active: ExoPlayer
@@ -78,6 +88,28 @@ class CrossfadePlayer(
 
     private fun gainStateFor(exo: ExoPlayer): TrackGainState? =
         if (exo === secondary) secondaryGainState else primaryGainState
+
+    private fun applyActiveVolume(envelope: Float) {
+        activeEnvelopeGain = envelope.coerceIn(0f, 1f)
+        active.volume = activeEnvelopeGain * duckGain
+    }
+
+    private fun applyOutgoingVolume(out: ExoPlayer, envelope: Float) {
+        outgoingEnvelopeGain = envelope.coerceIn(0f, 1f)
+        out.volume = outgoingEnvelopeGain * duckGain
+    }
+
+    private val duckStep = object : Runnable {
+        override fun run() {
+            val progress = ((SystemClock.elapsedRealtime() - duckStartElapsedMs).toFloat() / duckDurationMs).coerceIn(0f, 1f)
+            duckGain = duckStartGain + (duckTargetGain - duckStartGain) * progress
+            active.volume = activeEnvelopeGain * duckGain
+            outgoing?.let { it.volume = outgoingEnvelopeGain * duckGain }
+            if (progress < 1f) {
+                handler.postDelayed(this, FADE_STEP_MS)
+            }
+        }
+    }
 
     // 逐字歌词读取当前接管播放的 ExoPlayer，切换两台播放器时自动跟随。
     // 与其余 Player API 一样，只能从 applicationLooper 所在线程调用。
@@ -89,8 +121,8 @@ class CrossfadePlayer(
         override fun run() {
             val out = outgoing ?: return
             val progress = ((SystemClock.elapsedRealtime() - fadeStartElapsedMs).toFloat() / fadeDurationMs).coerceIn(0f, 1f)
-            out.volume = CrossfadePolicy.fadeOutGain(progress, outgoingStartGain)
-            active.volume = CrossfadePolicy.fadeInGain(progress)
+            applyOutgoingVolume(out, CrossfadePolicy.fadeOutGain(progress, outgoingStartGain))
+            applyActiveVolume(CrossfadePolicy.fadeInGain(progress))
             if (progress >= 1f) {
                 releaseOutgoing()
             } else {
@@ -103,7 +135,7 @@ class CrossfadePlayer(
         override fun run() {
             if (!isFadingIn) return
             val progress = ((SystemClock.elapsedRealtime() - fadeInStartElapsedMs).toFloat() / fadeInDurationMs).coerceIn(0f, 1f)
-            active.volume = CrossfadePolicy.fadeInGain(progress)
+            applyActiveVolume(CrossfadePolicy.fadeInGain(progress))
             if (progress >= 1f) {
                 isFadingIn = false
             } else {
@@ -118,6 +150,19 @@ class CrossfadePlayer(
         primary.addListener(InternalListener(primary))
         secondary.addListener(InternalListener(secondary))
         exclusiveVolume?.addVolumeListener(exclusiveVolumeListener)
+    }
+
+    /**
+     * 平滑降音/恢复（供小宇宙 DUCK/UNDUCK 与导航音频焦点使用），保持对外 State.volume 固定为 1f。
+     */
+    fun setDucked(ducked: Boolean) {
+        val target = if (ducked) 0.30f else 1f
+        if (target == duckTargetGain) return
+        handler.removeCallbacks(duckStep)
+        duckStartGain = duckGain
+        duckTargetGain = target
+        duckStartElapsedMs = SystemClock.elapsedRealtime()
+        handler.post(duckStep)
     }
 
     fun setHandleAudioFocus(handle: Boolean) {
@@ -207,7 +252,8 @@ class CrossfadePlayer(
         val gain = LoudnessPolicy.amplitude(extras?.getDouble(LoudnessPolicy.EXTRA_TRACK_GAIN_DB, 0.0) ?: 0.0)
         // 上一轮还在缓冲就被新请求顶替：缓冲中的播放器直接复用，旧 future 推迟到新操作入队后再完成，
         // 否则两次操作之间 SimpleBasePlayer 会读到旧播放器状态，多报一次切回旧歌
-        pendingFuture?.let { stale -> handler.post { stale.set(Unit) } }
+        pendingGeneration++
+        pendingFuture?.let { stale -> handler.post { if (!stale.isDone) stale.set(Unit) } }
         pendingFuture = null
         val abandoned = pendingIncoming
         pendingIncoming = null
@@ -217,8 +263,10 @@ class CrossfadePlayer(
         }
         if (fadeMs <= 0L || !active.isPlaying) {
             abandoned?.run {
+                playWhenReady = false
                 stop()
                 clearMediaItems()
+                volume = 1f
             }
             cancelStartupFadeIn(restoreVolume = false)
             releaseOutgoing()
@@ -229,8 +277,10 @@ class CrossfadePlayer(
         if (gate != null && !gate.invoke()) {
             active.playWhenReady = false
             abandoned?.run {
+                playWhenReady = false
                 stop()
                 clearMediaItems()
+                volume = 1f
             }
             cancelStartupFadeIn(restoreVolume = false)
             releaseOutgoing()
@@ -331,10 +381,11 @@ class CrossfadePlayer(
     }
 
     override fun handleRelease(): ListenableFuture<*> {
+        pendingGeneration++
         exclusiveVolume?.removeVolumeListener(exclusiveVolumeListener)
         cancelStartupFadeIn(restoreVolume = false)
         handler.removeCallbacksAndMessages(null)
-        pendingFuture?.set(Unit)
+        pendingFuture?.let { if (!it.isDone) it.set(Unit) }
         pendingFuture = null
         pendingIncoming = null
         outgoing = null
@@ -354,6 +405,7 @@ class CrossfadePlayer(
         stopOutgoing()
         val incoming = other(active)
         incoming.stop()
+        incoming.clearMediaItems()
         incoming.volume = 0f
         // 起播前设好，首帧即正确增益与倍速
         gainStateFor(incoming)?.setGainImmediate(gain)
@@ -371,13 +423,15 @@ class CrossfadePlayer(
         return future
     }
 
-    private fun onIncomingReady(incoming: ExoPlayer) {
-        // 同一台播放器可能已被新请求复用并重新缓冲，以执行时的状态为准
-        if (pendingIncoming !== incoming || incoming.playbackState != Player.STATE_READY) return
+    private fun onIncomingReady(incoming: ExoPlayer, generation: Long) {
+        // 同一台播放器可能已被新请求复用并重新缓冲，以代际号和执行时的状态为准
+        if (generation != pendingGeneration || pendingIncoming !== incoming || incoming.playbackState != Player.STATE_READY) return
         val previous = active
         takeOver(incoming)
         outgoing = previous
-        outgoingStartGain = previous.volume
+        outgoingStartGain = activeEnvelopeGain
+        outgoingEnvelopeGain = activeEnvelopeGain
+        activeEnvelopeGain = 0f
         fadeStartElapsedMs = SystemClock.elapsedRealtime()
         fadeDurationMs = pendingFadeMs.coerceAtLeast(1L)
         trackGain = pendingGain
@@ -393,12 +447,13 @@ class CrossfadePlayer(
         setPlayer(incoming)
     }
 
-    private fun completePendingImmediately(playWhenReady: Boolean = true) {
+    private fun completePendingImmediately(playWhenReady: Boolean = true, generation: Long? = null) {
+        if (generation != null && generation != pendingGeneration) return
         val incoming = pendingIncoming ?: return
         val previous = active
         takeOver(incoming)
         trackGain = pendingGain
-        incoming.volume = 1f
+        applyActiveVolume(1f)
         if (!playWhenReady) incoming.playWhenReady = false
         previous.stop()
         previous.clearMediaItems()
@@ -407,22 +462,23 @@ class CrossfadePlayer(
     }
 
     private fun finishPending() {
+        pendingGeneration++
         pendingIncoming = null
         val future = pendingFuture
         pendingFuture = null
-        future?.set(Unit)
+        if (future != null && !future.isDone) future.set(Unit)
     }
 
     private fun releaseOutgoing() {
         val hadOutgoing = outgoing != null
         stopOutgoing()
-        if (hadOutgoing) active.volume = 1f
+        if (hadOutgoing) applyActiveVolume(1f)
     }
 
     private fun applyGainImmediately(gain: Float, initialVolume: Float = 1f) {
         trackGain = gain
         gainStateFor(active)?.setGainImmediate(gain)
-        active.volume = initialVolume
+        applyActiveVolume(initialVolume)
     }
 
     private fun startStartupFadeInIfNeeded() {
@@ -443,7 +499,7 @@ class CrossfadePlayer(
         isFadingIn = false
         handler.removeCallbacks(fadeInStep)
         if (restoreVolume && wasFading) {
-            active.volume = 1f
+            applyActiveVolume(1f)
         }
     }
 
@@ -482,13 +538,15 @@ class CrossfadePlayer(
             }
             if (exo === pendingIncoming && exo.playbackState == Player.STATE_READY) {
                 // 在 ExoPlayer 回调内切换转发目标会重入其监听分发，推迟到下一帧
-                handler.post { onIncomingReady(exo) }
+                val gen = pendingGeneration
+                handler.post { onIncomingReady(exo, gen) }
             }
             // 新歌迟迟未就绪而旧歌已放完或出错：立即接管，让对外状态如实显示新歌在缓冲，避免一直停在占位的 READY
             if (exo === active && pendingIncoming != null &&
                 (exo.playbackState == Player.STATE_ENDED || exo.playerError != null)
             ) {
-                handler.post { completePendingImmediately() }
+                val gen = pendingGeneration
+                handler.post { completePendingImmediately(generation = gen) }
             }
         }
 

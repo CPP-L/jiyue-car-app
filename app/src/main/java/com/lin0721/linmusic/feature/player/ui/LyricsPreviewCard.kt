@@ -64,7 +64,11 @@ fun LyricsCard(
     isQrc: Boolean = false,
     onOpenFullScreen: () -> Unit
 ) {
-    val meshPhaseMs = rememberMeshPhaseMs(animateMesh)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
+    val meshPhaseMs = rememberMeshPhaseMs(animateMesh && !isCarEnv)
 
     // 铺底与未唱到的歌词颜色跟全屏歌词页同一套配方，随主题深浅变化
     val immersive = rememberImmersiveColors(base)
@@ -94,20 +98,30 @@ fun LyricsCard(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .blur(LYRICS_CARD_BLUR_RADIUS)
+                .then(if (isCarEnv) Modifier else Modifier.blur(LYRICS_CARD_BLUR_RADIUS))
                 .drawBehind {
                     val baseSize = size.minDimension
-                    // 右下角光斑游走
-                    val phaseMs = meshPhaseMs.longValue
-                    val darkCenterX = meshPingPong(phaseMs, 15000L, 1.20f, 1.35f)
-                    val darkCenterY = meshPingPong(phaseMs, 13000L, 1.20f, 1.35f)
-                    val darkRadiusScale = meshPingPong(phaseMs, 10000L, 0.40f, 0.50f)
-                    drawSingleHueMesh(
-                        fill = fillColor,
-                        darkBlob = darkBlob,
-                        darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
-                        darkRadius = baseSize * darkRadiusScale
-                    )
+                    if (isCarEnv) {
+                        // 车机侧栏跳过 32dp 实时 GPU 模糊与光斑动画，沿用同色配方静态柔光渐变
+                        drawSingleHueMesh(
+                            fill = fillColor,
+                            darkBlob = darkBlob,
+                            darkCenter = Offset(size.width * 1.25f, size.height * 1.25f),
+                            darkRadius = baseSize * 0.52f
+                        )
+                    } else {
+                        // 右下角光斑游走
+                        val phaseMs = meshPhaseMs.longValue
+                        val darkCenterX = meshPingPong(phaseMs, 15000L, 1.20f, 1.35f)
+                        val darkCenterY = meshPingPong(phaseMs, 13000L, 1.20f, 1.35f)
+                        val darkRadiusScale = meshPingPong(phaseMs, 10000L, 0.40f, 0.50f)
+                        drawSingleHueMesh(
+                            fill = fillColor,
+                            darkBlob = darkBlob,
+                            darkCenter = Offset(size.width * darkCenterX, size.height * darkCenterY),
+                            darkRadius = baseSize * darkRadiusScale
+                        )
+                    }
                 }
         )
         val lyricsStrings = S.player.lyrics

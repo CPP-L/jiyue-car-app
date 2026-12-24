@@ -128,6 +128,26 @@ class MainActivity : ComponentActivity() {
     private val userPreferences: UserPreferences by inject()
     private val playerManager: PlayerManager by inject()
     private var simoFullscreenController: FullscreenController? = null
+    private var frameMetricsThread: android.os.HandlerThread? = null
+    private var frameMetricsListener: android.view.Window.OnFrameMetricsAvailableListener? = null
+    private var useChoreographerFallback = false
+    private var choreographerRunning = false
+    private var lastChoreographerFrameNs = 0L
+    private val choreographerCallback = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!choreographerRunning) return
+            val prev = lastChoreographerFrameNs
+            lastChoreographerFrameNs = frameTimeNanos
+            if (prev > 0L && frameTimeNanos > prev) {
+                val deltaNs = frameTimeNanos - prev
+                // 过滤挂起/息屏等异常长间隔（>250ms 不计为单帧掉帧）
+                if (deltaNs < 250_000_000L) {
+                    com.lin0721.linmusic.core.log.CarDiagnostics.recordFrameDurationNs(deltaNs)
+                }
+            }
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
     private var isActivityForeground = false
 
     // 仅在 onStart 后重新获得窗口焦点时查剪贴板，避免弹窗/输入法关闭反复读取
@@ -140,6 +160,7 @@ class MainActivity : ComponentActivity() {
     private var appliedUiScalePercent = UiScale.DEFAULT_PERCENT
 
     override fun attachBaseContext(newBase: Context) {
+        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("Activity.attachBaseContext")
         super.attachBaseContext(newBase)
         // Activity 创建时 Koin 已由 Application 启动；车机保持原始 100% 避免覆盖配置触发 onConfigurationChanged 循环 recreate
         appliedUiScalePercent = if (SimoCompanionManager.isJiyueOrHostEnvironment(newBase)) {
@@ -167,12 +188,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("Activity.onCreate")
         super.onCreate(savedInstanceState)
-        // 开启宽色域，提升暗部与渐变渲染位深
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("Activity.superOnCreate.end")
+        val isJiyueEnvOnCreate = SimoCompanionManager.isJiyueOrHostEnvironment(this)
+        // 手机端开启宽色域提升渐变位深；极越 6K 透明窗口保持标准色域以降低显存带宽与冷启动掉帧
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isJiyueEnvOnCreate) {
             window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
         }
-        if (SimoCompanionManager.isJiyueOrHostEnvironment(this)) {
+        if (isJiyueEnvOnCreate) {
             window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
             window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -263,6 +287,7 @@ class MainActivity : ComponentActivity() {
         val initialThemeSettings = ThemeSettings()
         val initialOnboardingCompleted: Boolean? = null
 
+        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("setContent")
         setContent {
             val currentStrings by AppI18n.stringsFlow.collectAsState()
             val themeSettings by settingsPreferences.themeSettings.collectAsState(initial = initialThemeSettings)
@@ -402,7 +427,7 @@ class MainActivity : ComponentActivity() {
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .blur(68.dp)
+                                    .blur(if (isJiyueCar) 40.dp else 68.dp)
                             )
                             val veilBase = if (palette.isDark) Color.Black else Color.White
                             val topScrim = if (palette.isDark) 0.40f else 0.50f
@@ -469,9 +494,79 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
+    private fun startChoreographerFallback() {
+        if (choreographerRunning || isFinishing || isDestroyed) return
+        useChoreographerFallback = true
+        choreographerRunning = true
+        lastChoreographerFrameNs = 0L
+        android.view.Choreographer.getInstance().postFrameCallback(choreographerCallback)
+        com.lin0721.linmusic.core.log.CarDiagnostics.setPerfStatus("Choreographer 兜底")
+    }
+
+    private fun stopChoreographerFallback() {
+        if (!choreographerRunning) return
+        choreographerRunning = false
+        lastChoreographerFrameNs = 0L
+        runCatching { android.view.Choreographer.getInstance().removeFrameCallback(choreographerCallback) }
+    }
+
     override fun onStart() {
         super.onStart()
         checkClipboardOnNextFocus = true
+        val isCarEnv = SimoCompanionManager.isJiyueOrHostEnvironment(this)
+        if (!isCarEnv) return
+        val refreshHz = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.refreshRate ?: 0f
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay?.refreshRate ?: 0f
+            }
+        }.getOrDefault(0f)
+        com.lin0721.linmusic.core.log.CarDiagnostics.setDisplayRefreshRate(refreshHz)
+        if (useChoreographerFallback) {
+            startChoreographerFallback()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && frameMetricsListener == null) {
+            window.decorView.post {
+                if (isFinishing || isDestroyed) return@post
+                com.lin0721.linmusic.core.log.CarDiagnostics.markFirstFrame()
+                if (frameMetricsListener != null) return@post
+                runCatching {
+                    val ht = android.os.HandlerThread("car-frame-metrics").apply { start() }
+                    val handler = android.os.Handler(ht.looper)
+                    val listener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, dropCount ->
+                        val totalNs = metrics.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+                        if (totalNs > 0L) {
+                            com.lin0721.linmusic.core.log.CarDiagnostics.recordFrameDurationNs(totalNs)
+                        } else if (dropCount > 0) {
+                            com.lin0721.linmusic.core.log.CarDiagnostics.recordFrameDurationNs(dropCount * 16_666_667L)
+                        }
+                    }
+                    window.addOnFrameMetricsAvailableListener(listener, handler)
+                    frameMetricsThread = ht
+                    frameMetricsListener = listener
+                    com.lin0721.linmusic.core.log.CarDiagnostics.setPerfStatus("FrameMetrics 已挂载")
+                    // 极越定制 ROM 透明窗口可能屏蔽 FrameMetrics：2 秒后仍为 0 帧则自动切换 Choreographer
+                    window.decorView.postDelayed({
+                        if (!isFinishing && !isDestroyed && isActivityForeground &&
+                            com.lin0721.linmusic.core.log.CarDiagnostics.totalFrameCount() == 0L
+                        ) {
+                            startChoreographerFallback()
+                        }
+                    }, 2_000L)
+                }.onFailure { err ->
+                    com.lin0721.linmusic.core.log.CarDiagnostics.setPerfStatus("FrameMetrics 失败(${err.javaClass.simpleName})，切 Choreographer")
+                    startChoreographerFallback()
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        stopChoreographerFallback()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -594,6 +689,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopChoreographerFallback()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            frameMetricsListener?.let { listener ->
+                runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+            }
+            frameMetricsListener = null
+        }
+        frameMetricsThread?.quitSafely()
+        frameMetricsThread = null
         SimoCompanionManager.registerFullscreenHandler(null)
         runCatching { simoFullscreenController?.close() }
         simoFullscreenController = null

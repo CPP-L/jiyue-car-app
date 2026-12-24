@@ -207,6 +207,10 @@ fun FullPlayerCoverArt(
                                 alpha = (1f - ((p - 0.5f) / 0.5f)).coerceIn(0f, 1f)
                             }
                     ) {
+                        val coverCtx = androidx.compose.ui.platform.LocalContext.current
+                        val isCarCover = remember(coverCtx) {
+                            com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(coverCtx)
+                        }
                         SwipeToSkipCover(
                             coverUrl = coverUrl,
                             previousCoverUrl = previousCoverUrl,
@@ -216,7 +220,7 @@ fun FullPlayerCoverArt(
                             currentKey = currentKey,
                             previousKey = previousKey,
                             nextKey = nextKey,
-                            contentPadding = MelodiaSpacing.lg + coverExtraInset,
+                            contentPadding = (if (isCarCover) 12.dp else MelodiaSpacing.lg) + coverExtraInset,
                             contentScale = ContentScale.Crop,
                             shape = RoundedCornerShape(RadiusCompact),
                             elevation = 6.dp,
@@ -392,7 +396,7 @@ fun FullPlayerSourceLabel(
         ) {
             Text(
                 text = sourceText,
-                color = MelodiaColors.TextPrimary.copy(alpha = 0.6f),
+                color = MelodiaColors.TextPrimary.copy(alpha = 0.78f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
@@ -418,7 +422,7 @@ fun FullPlayerMoreButton(onMoreClick: () -> Unit, modifier: Modifier = Modifier)
     MelodiaIconButton(
         onClick = onMoreClick,
         modifier = modifier
-            .size(32.dp)
+            .size(40.dp)
             .offset(x = 4.dp)
     ) {
         Icon(

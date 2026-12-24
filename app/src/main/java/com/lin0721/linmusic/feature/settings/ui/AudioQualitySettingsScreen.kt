@@ -106,7 +106,7 @@ fun AudioQualitySettingsView(viewModel: SettingsViewModel) {
         }
 
         item {
-            SettingsGroupCard("车载音效") {
+            SettingsGroupCard("JamesDSP 音效") {
                 Box(modifier = Modifier.padding(MelodiaSpacing.md)) {
                     CarAudioEffectSection(showHeader = false)
                 }

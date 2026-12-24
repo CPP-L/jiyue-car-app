@@ -96,7 +96,5 @@
 -dontwarn kmp.buquee.simo.**
 -keep class com.lin0721.linmusic.core.vehicle.simo.** { *; }
 
-# ===== 车载音效 DynamicsProcessing (API 28+) =====
--dontwarn android.media.audiofx.DynamicsProcessing**
--keep class com.lin0721.linmusic.core.player.CarAudioPreset { *; }
--keep class com.lin0721.linmusic.core.player.CarAudioEffectConfig { *; }
+# ===== RootlessJamesDSP / libjamesdsp JNI =====
+-keep class com.lin0721.linmusic.core.player.JamesDspNative { *; }

@@ -31,7 +31,7 @@ val hasReleaseSigning = releaseStoreFile != null &&
 android {
     namespace = "com.lin0721.linmusic"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.lin0721.linmusic"
@@ -66,6 +66,7 @@ android {
                 keyPassword = releaseKeyPassword
                 enableV1Signing = true
                 enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

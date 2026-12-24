@@ -129,23 +129,44 @@ fun HomeShelfSection(
                 text = shelf.title,
                 modifier = Modifier.padding(horizontal = HomeEdgePadding)
             )
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = HomeEdgePadding),
-                horizontalArrangement = Arrangement.spacedBy(HomeCardGap)
-            ) {
-                // 服务端会把同一资源投放到多个位次，key 必须带类型与下标才不会撞
-                itemsIndexed(
-                    items = shelf.cards,
-                    key = { index, card -> "${card.kind}_${card.entityId}_$index" }
-                ) { index, card ->
-                    HomeShelfCard(
-                        card = card,
-                        rank = (index + 1).takeIf { shelf.showRank },
-                        modifier = Modifier.width(cardWidth),
-                        onClick = { onCardClick(card) },
-                        onPlay = { onCardPlay(card) },
-                        onPlayNext = { onCardPlayNext(card) }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = HomeEdgePadding),
+                    horizontalArrangement = Arrangement.spacedBy(HomeCardGap)
+                ) {
+                    // 服务端会把同一资源投放到多个位次，key 必须带类型与下标才不会撞
+                    itemsIndexed(
+                        items = shelf.cards,
+                        key = { index, card -> "${card.kind}_${card.entityId}_$index" }
+                    ) { index, card ->
+                        HomeShelfCard(
+                            card = card,
+                            rank = (index + 1).takeIf { shelf.showRank },
+                            modifier = Modifier.width(cardWidth),
+                            onClick = { onCardClick(card) },
+                            onPlay = { onCardPlay(card) },
+                            onPlayNext = { onCardPlayNext(card) }
+                        )
+                    }
+                }
+                val ctx = LocalContext.current
+                val isCarShelf = remember(ctx) {
+                    com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(ctx)
+                }
+                if (isCarShelf) {
+                    val fadeBg = MaterialTheme.colorScheme.background
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .width(28.dp)
+                            .height(cardWidth)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    0f to androidx.compose.ui.graphics.Color.Transparent,
+                                    1f to fadeBg.copy(alpha = 0.72f)
+                                )
+                            )
                     )
                 }
             }
@@ -173,6 +194,10 @@ private fun HomeShelfCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val supportsPlayNext = card.kind != HomeCardKind.RANK
     val h = S.home
+    val cardCtx = LocalContext.current
+    val isCarCard = remember(cardCtx) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(cardCtx)
+    }
 
     Box(modifier = modifier) {
         Column(
@@ -224,32 +249,36 @@ private fun HomeShelfCard(
                 }
             }
 
-            val typeLabel = card.typeLabel(h)
-            Text(
-                text = rank?.let { "$typeLabel · $it" } ?: typeLabel,
-                color = MelodiaColors.TextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 7.dp)
-            )
+            val hideRedundantPlaylistTag = isCarCard && rank == null && card.kind == HomeCardKind.PLAYLIST
+            if (!hideRedundantPlaylistTag) {
+                val typeLabel = card.typeLabel(h)
+                Text(
+                    text = rank?.let { "$typeLabel · $it" } ?: typeLabel,
+                    color = MelodiaColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 7.dp)
+                )
+            }
 
             Text(
                 text = card.title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                fontSize = if (isCarCard) 15.sp else 13.5.sp,
+                lineHeight = if (isCarCard) 19.sp else 17.sp,
+                fontWeight = if (isCarCard) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = if (isCarCard) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 1.dp)
+                modifier = Modifier.padding(top = if (hideRedundantPlaylistTag) 8.dp else 1.dp)
             )
 
             if (card.caption.isNotBlank()) {
                 Text(
                     text = card.caption,
-                    color = MelodiaColors.TextSecondary,
+                    color = if (isCarCard) MaterialTheme.colorScheme.onSurfaceVariant else MelodiaColors.TextSecondary,
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
-                    maxLines = 2,
+                    maxLines = if (isCarCard) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp)
                 )

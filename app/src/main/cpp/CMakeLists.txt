@@ -27,3 +27,24 @@ add_library(melodia_usbaudio SHARED
 target_compile_features(melodia_usbaudio PRIVATE cxx_std_17)
 target_compile_options(melodia_usbaudio PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_libraries(melodia_usbaudio usb-1.0 log)
+
+# RootlessJamesDSP / libjamesdsp (GPL-3.0) in-process DSP engine
+set(JAMESDSP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/jamesdsp)
+file(GLOB_RECURSE JAMESDSP_SOURCES CONFIGURE_DEPENDS
+    ${JAMESDSP_DIR}/jdsp/*.c
+    ${JAMESDSP_DIR}/jdsp/*.h)
+add_library(jamesdsp SHARED
+    ${JAMESDSP_SOURCES}
+    ${JAMESDSP_DIR}/EELStdOutExtension.c
+    ${JAMESDSP_DIR}/EELStdOutExtension.h)
+target_include_directories(jamesdsp PUBLIC
+    ${JAMESDSP_DIR}
+    ${JAMESDSP_DIR}/jdsp)
+target_compile_options(jamesdsp PRIVATE -O2 -std=gnu11 -ffunction-sections -fdata-sections -ftree-vectorize)
+target_link_libraries(jamesdsp log m)
+
+add_library(melodia_jdsp SHARED
+    jamesdsp_jni.cpp)
+target_compile_features(melodia_jdsp PRIVATE cxx_std_17)
+target_compile_options(melodia_jdsp PRIVATE -O2 -fvisibility=hidden -ffunction-sections -fdata-sections)
+target_link_libraries(melodia_jdsp jamesdsp log)

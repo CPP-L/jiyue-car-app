@@ -47,10 +47,14 @@ fun rememberCoverFitInsetPx(
     if (paused) return insetPx
 
     val density = LocalDensity.current
-    LaunchedEffect(listState, density, bottomReservePx) {
-        val minEdgePx = with(density) { CoverMinEdge.toPx() }
-        val defaultPaddingPx = with(density) { MelodiaSpacing.lg.toPx() }
-        val reservePx = with(density) { FitReserve.toPx() }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val isCarFit = remember(ctx) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(ctx)
+    }
+    LaunchedEffect(listState, density, bottomReservePx, isCarFit) {
+        val minEdgePx = with(density) { (if (isCarFit) 156.dp else CoverMinEdge).toPx() }
+        val defaultPaddingPx = with(density) { (if (isCarFit) 12.dp else MelodiaSpacing.lg).toPx() }
+        val reservePx = with(density) { (if (isCarFit) 4.dp else FitReserve).toPx() }
         val hysteresisPx = with(density) { FitHysteresis.toPx() }
         val probeStepPx = with(density) { AnchorProbeStep.toPx() }
         snapshotFlow { listState.layoutInfo }.collectLatest {

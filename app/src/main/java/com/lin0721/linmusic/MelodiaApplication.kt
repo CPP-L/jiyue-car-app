@@ -111,6 +111,8 @@ class MelodiaApplication : Application(), WorkConfiguration.Provider {
         AppEnvironment.isDebug = BuildConfig.DEBUG
         AppLogger.init(this)
         CrashHandler.init(this)
+        com.lin0721.linmusic.core.log.CarDiagnostics.init(this)
+        com.lin0721.linmusic.core.log.CarDiagnostics.markAppColdStart()
         androidx.media3.decoder.ffmpeg.FfmpegLibrary.setLibraryPath(
             FfmpegComponentManager.defaultLibraryFile(this).absolutePath
         )
@@ -163,11 +165,19 @@ class MelodiaApplication : Application(), WorkConfiguration.Provider {
             LeapmotorSteeringControl(this, localPlayerManager, onKeyReceived = mediaClaim::publishNow).register()
         }
 
-        // 后台并发预热：UserPreferences、Coil 磁盘缓存、日志级别、不感兴趣/音质缓存（完全移出主线程冷启动路径）
+        // 后台预热：语言偏好立即读取，非首屏必需缓存延后 600ms 避免与冷启动首帧竞争 IO/CPU
         val userPreferences: UserPreferences by inject()
         val dislikeCache: DislikeCache by inject()
         val songQualityCache: SongQualityCache by inject()
         appScope.launch {
+            launch {
+                settingsPreferences.appLanguage.collect { language ->
+                    currentAppLanguage = language
+                    applyLanguageUpdate(language, currentSystemLanguageTag(), refreshSystemUi = true)
+                }
+            }
+            com.lin0721.linmusic.core.log.CarDiagnostics.awaitFirstFrameOrTimeout(4_000L)
+            delay(150)
             launch { runCatching { userPreferences.onboardingCompleted.first() } }
             launch { runCatching { SingletonImageLoader.get(this@MelodiaApplication).diskCache } }
             launch {
@@ -178,26 +188,22 @@ class MelodiaApplication : Application(), WorkConfiguration.Provider {
             }
             launch { runCatching { dislikeCache } }
             launch { runCatching { songQualityCache } }
-            launch {
-                settingsPreferences.appLanguage.collect { language ->
-                    currentAppLanguage = language
-                    applyLanguageUpdate(language, currentSystemLanguageTag(), refreshSystemUi = true)
-                }
-            }
         }
 
         // 首帧与首屏图片解码完成后再预热音源与扩展插件，避免冷启动掉帧
         val lxPluginManager: LxPluginManager by inject()
         val pluginRepository: PluginRepository by inject()
         appScope.launch {
-            delay(1200)
+            com.lin0721.linmusic.core.log.CarDiagnostics.awaitFirstFrameOrTimeout(4_000L)
+            delay(600)
             launch { lxPluginManager.warmUp() }
             launch { pluginRepository.warmUp() }
         }
 
         // 延后启动局域网联动、DLNA 与更新提示监听（默认关闭时保持静默，不阻塞冷启动）
         appScope.launch {
-            delay(2000)
+            com.lin0721.linmusic.core.log.CarDiagnostics.awaitFirstFrameOrTimeout(4_000L)
+            delay(1_400)
             lanLinkAndroidClient.start()
             androidLanNetworkMonitor.start()
             remoteCoordinator.start()
@@ -245,12 +251,14 @@ class MelodiaApplication : Application(), WorkConfiguration.Provider {
 
         // 桌面小组件与旧通知渠道清理延后执行（WorkManager 已改为按需惰性初始化）
         appScope.launch {
-            delay(2000)
+            com.lin0721.linmusic.core.log.CarDiagnostics.awaitFirstFrameOrTimeout(4_000L)
+            delay(1_400)
             runCatching { widgetAvailabilityController.start() }
             runCatching {
                 getSystemService(NotificationManager::class.java)?.deleteNotificationChannel(LEGACY_UPDATE_CHANNEL_ID)
             }
         }
+        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("App.onCreate.end")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

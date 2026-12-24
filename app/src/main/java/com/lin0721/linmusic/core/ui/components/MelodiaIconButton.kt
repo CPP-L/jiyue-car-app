@@ -2,7 +2,7 @@ package com.lin0721.linmusic.core.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -32,9 +32,16 @@ fun MelodiaIconButton(
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = androidx.compose.runtime.remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
     Box(
         modifier = modifier
-            .size(IconButtonSize)
+            .sizeIn(
+                minWidth = if (isCarEnv) 48.dp else IconButtonSize,
+                minHeight = if (isCarEnv) 48.dp else IconButtonSize
+            )
             .pressable(
                 style = style,
                 shape = CircleShape,

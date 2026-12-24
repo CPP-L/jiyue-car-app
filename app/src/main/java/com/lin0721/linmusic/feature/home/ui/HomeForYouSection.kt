@@ -232,6 +232,10 @@ internal fun ForYouSection(
     modifier: Modifier = Modifier
 ) {
     val motionEnabled = LocalUiMotion.current.enabled
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var isStarted by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -254,7 +258,7 @@ internal fun ForYouSection(
                 ForYouCard(
                     entry = entry,
                     cardWidth = cardWidth,
-                    canAnimate = motionEnabled && isStarted
+                    canAnimate = !isCarEnv && motionEnabled && isStarted
                 )
             }
         }

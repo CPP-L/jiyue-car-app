@@ -10,8 +10,10 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
@@ -251,21 +253,34 @@ fun MelodiaBottomOverlay(
                         }
                     }
 
-                    Row(
+                    val bottomFadeBase = MaterialTheme.colorScheme.background
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = MelodiaSpacing.sm)
-                            .padding(bottom = MelodiaSpacing.sm)
-                            .height(ExpandedBottomBarHeight),
-                        verticalAlignment = Alignment.Bottom
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.42f to bottomFadeBase.copy(alpha = 0.65f),
+                                    1f to bottomFadeBase.copy(alpha = 0.88f)
+                                )
+                            )
                     ) {
-                        if (isPanelAtStart) {
-                            miniPlayer()
-                            navigationTabs()
-                        } else {
-                            navigationTabs()
-                            miniPlayer()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = MelodiaSpacing.sm)
+                                .padding(top = 12.dp, bottom = MelodiaSpacing.sm)
+                                .height(ExpandedBottomBarHeight),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            if (isPanelAtStart) {
+                                miniPlayer()
+                                navigationTabs()
+                            } else {
+                                navigationTabs()
+                                miniPlayer()
+                            }
                         }
                     }
                 } else {

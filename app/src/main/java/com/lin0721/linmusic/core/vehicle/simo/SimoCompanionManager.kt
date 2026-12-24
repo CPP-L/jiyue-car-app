@@ -77,6 +77,7 @@ object SimoCompanionManager {
             Wire.PlaybackCaps.STOP or
             Wire.PlaybackCaps.LYRICS or
             Wire.PlaybackCaps.FAVORITE or
+            Wire.PlaybackCaps.SEARCH or
             Wire.PlaybackCaps.REPEAT or
             Wire.PlaybackCaps.SHUFFLE or
             Wire.PlaybackCaps.ART or
@@ -89,6 +90,13 @@ object SimoCompanionManager {
         Wire.PlayMode.MASK_SINGLE_LOOP or
             Wire.PlayMode.MASK_SHUFFLE or
             Wire.PlayMode.MASK_LIST_LOOP
+
+    private data class PendingSeatRequest(
+        val title: String,
+        val artist: String,
+        val artUri: String,
+        val durationMs: Long
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val coroutineErrorHandler = CoroutineExceptionHandler { _, throwable ->
@@ -122,6 +130,15 @@ object SimoCompanionManager {
     private val _openLibraryRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val openLibraryRequests: SharedFlow<Unit> = _openLibraryRequests.asSharedFlow()
 
+    private val _openSearchRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val openSearchRequests: SharedFlow<Unit> = _openSearchRequests.asSharedFlow()
+
+    @Volatile
+    private var pendingSeatRequest: PendingSeatRequest? = null
+
+    @Volatile
+    private var activePendingRequestId: String? = null
+
     @Volatile
     private var isStarted = false
 
@@ -133,6 +150,9 @@ object SimoCompanionManager {
 
     @Volatile
     private var onForcePauseCallback: (() -> Unit)? = null
+
+    @Volatile
+    private var onDuckChangedCallback: ((Boolean) -> Unit)? = null
 
     @Volatile
     private var lastReportedMediaId: String = ""
@@ -215,6 +235,10 @@ object SimoCompanionManager {
         onForcePauseCallback = onForcePause
     }
 
+    fun registerDuckControl(onDuckChanged: ((Boolean) -> Unit)?) {
+        onDuckChangedCallback = onDuckChanged
+    }
+
     /**
      * 严格对齐 CompanionIntegration.beforeNativePlay：
      * - 未安装小宇宙 Host：直接放行。
@@ -277,51 +301,71 @@ object SimoCompanionManager {
     ) {
         val pm = resolvePlayerManager()
         val pmTrack = pm?.currentTrack?.value
-        val resolvedTitle = title.ifBlank { pmTrack?.mediaMetadata?.title?.toString().orEmpty() }.ifBlank { "Melodia" }
-        val resolvedArtist = artist.ifBlank { pmTrack?.mediaMetadata?.artist?.toString().orEmpty() }
-        val resolvedArtUri = artUri.ifBlank { pmTrack?.mediaMetadata?.artworkUri?.toString().orEmpty() }
-        val resolvedDuration = durationMs.takeIf { it > 0L } ?: (pm?.duration?.value ?: 0L).coerceAtLeast(0L)
+        val resolved = PendingSeatRequest(
+            title = title.ifBlank { pmTrack?.mediaMetadata?.title?.toString().orEmpty() }.ifBlank { "Melodia" },
+            artist = artist.ifBlank { pmTrack?.mediaMetadata?.artist?.toString().orEmpty() },
+            artUri = filterHttpArtUri(artUri.ifBlank { pmTrack?.mediaMetadata?.artworkUri?.toString().orEmpty() }),
+            durationMs = durationMs.takeIf { it > 0L } ?: (pm?.duration?.value ?: 0L).coerceAtLeast(0L)
+        )
         val resolvedPlayMode = pm?.playMode?.value ?: PlayMode.LIST_LOOP
 
         postWorkerSafely {
-            val client = playbackClient ?: return@postWorkerSafely
-            val reqId = permit.beginRequest() ?: return@postWorkerSafely
-            if (!client.isConnected) {
-                client.connect()
-            }
-            val extras = Bundle().apply {
-                putString(Wire.PlaybackProtocol.EXTRA_STARTED_BY, "COMPANION_UI")
-                putString("primaryKind", "audio")
-                if (resolvedArtUri.isNotBlank()) {
-                    putString(Wire.PlaybackProtocol.EXTRA_ART_URI, resolvedArtUri)
-                }
-                putInt(Wire.PlaybackProtocol.EXTRA_PLAY_MODE, mapPlayModeToWire(resolvedPlayMode))
-                putInt(Wire.PlaybackProtocol.EXTRA_SUPPORTED_PLAY_MODES, SUPPORTED_PLAY_MODES)
-            }
-            val result = client.request(
-                reqId,
-                resolvedTitle,
-                resolvedArtist,
-                resolvedDuration,
-                PLAYBACK_CAPS,
-                Wire.MediaKind.AUDIO,
-                0,
-                extras
-            )
-            AppLogger.i(TAG, "发起小宇宙会话申请 reqId=$reqId result=$result")
-            if (result != Wire.ResultCode.OK && result != Wire.ResultCode.NOOP) {
-                permit.reject(reqId)
+            val client = playbackClient ?: run {
+                pendingSeatRequest = resolved
                 return@postWorkerSafely
             }
-            val timeoutMs = Wire.Timing.acquireDeadline + Wire.Timing.silenceConfirmDeadline
-            workerHandler?.postDelayed({
-                runCatching {
-                    if (permit.reject(reqId)) {
-                        client.cancelRequest(reqId)
-                    }
-                }
-            }, timeoutMs)
+            if (!client.isConnected) {
+                pendingSeatRequest = resolved
+                client.connect()
+                AppLogger.i(TAG, "小宇宙通道尚未连接，已暂存会话申请 title=${resolved.title}")
+                return@postWorkerSafely
+            }
+            pendingSeatRequest = null
+            sendSeatRequestOnWorker(client, resolved, resolvedPlayMode)
         }
+    }
+
+    private fun sendSeatRequestOnWorker(
+        client: PlaybackClient,
+        req: PendingSeatRequest,
+        playMode: PlayMode
+    ) {
+        val reqId = permit.beginRequest() ?: return
+        activePendingRequestId = reqId
+        val extras = Bundle().apply {
+            putString(Wire.PlaybackProtocol.EXTRA_STARTED_BY, "COMPANION_UI")
+            putString(Wire.PlaybackProtocol.EXTRA_PRIMARY_KIND, "audio")
+            if (req.artUri.isNotBlank()) {
+                putString(Wire.PlaybackProtocol.EXTRA_ART_URI, req.artUri)
+            }
+            putInt(Wire.PlaybackProtocol.EXTRA_PLAY_MODE, mapPlayModeToWire(playMode))
+            putInt(Wire.PlaybackProtocol.EXTRA_SUPPORTED_PLAY_MODES, SUPPORTED_PLAY_MODES)
+        }
+        val result = client.request(
+            reqId,
+            req.title,
+            req.artist,
+            req.durationMs,
+            PLAYBACK_CAPS,
+            Wire.MediaKind.AUDIO,
+            0,
+            extras
+        )
+        AppLogger.i(TAG, "发起小宇宙会话申请 reqId=$reqId result=$result")
+        if (result != Wire.ResultCode.OK && result != Wire.ResultCode.NOOP) {
+            if (activePendingRequestId == reqId) activePendingRequestId = null
+            permit.reject(reqId)
+            return
+        }
+        val timeoutMs = Wire.Timing.acquireDeadline + Wire.Timing.silenceConfirmDeadline
+        workerHandler?.postDelayed({
+            runCatching {
+                if (permit.reject(reqId)) {
+                    if (activePendingRequestId == reqId) activePendingRequestId = null
+                    client.cancelRequest(reqId)
+                }
+            }
+        }, timeoutMs)
     }
 
     /**
@@ -329,8 +373,16 @@ object SimoCompanionManager {
      * 用户显式暂停或停止时取消等待中的播放许可，防止晚到的 granted() 自动起播。
      */
     fun cancelPlayIntent() {
+        pendingSeatRequest = null
+        val staleReqId = activePendingRequestId
+        activePendingRequestId = null
         if (permit.hasPending()) {
             permit.cancelPending()
+        }
+        if (!staleReqId.isNullOrBlank()) {
+            postWorkerSafely {
+                runCatching { playbackClient?.cancelRequest(staleReqId) }
+            }
         }
     }
 
@@ -341,6 +393,7 @@ object SimoCompanionManager {
         appContext = app
         isHostInstalled = isHostPackageInstalled(app)
         isStarted = true
+        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "Host检测 installed=$isHostInstalled")
 
         if (!isHostInstalled) {
             AppLogger.i(TAG, "未检测到小宇宙 Host (${Wire.CompanionProtocol.HOST_PACKAGE})，保持普通模式")
@@ -428,7 +481,14 @@ object SimoCompanionManager {
                 object : PlaybackClient.Listener {
                     override fun connected() {
                         AppLogger.i(TAG, "小宇宙 PlaybackClient 已连接")
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "PlaybackClient 已连接")
                         setLaunchComponent(app)
+                        val queued = pendingSeatRequest
+                        if (queued != null && !permit.allowed()) {
+                            pendingSeatRequest = null
+                            val mode = resolvePlayerManager()?.playMode?.value ?: PlayMode.LIST_LOOP
+                            playbackClient?.let { sendSeatRequestOnWorker(it, queued, mode) }
+                        }
                     }
 
                     override fun invalidated() {
@@ -437,6 +497,7 @@ object SimoCompanionManager {
                     }
 
                     override fun disconnected() {
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "PlaybackClient 已断开")
                         permit.invalidate()
                         stopHeartbeat()
                         forcePauseOnMain()
@@ -444,24 +505,37 @@ object SimoCompanionManager {
 
                     override fun granted(request: String, session: String) {
                         AppLogger.i(TAG, "小宇宙播放会话已授权: session=$session")
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "PlayPermit 已授权")
+                        com.lin0721.linmusic.core.log.CarDiagnostics.releaseStartupWait()
+                        if (activePendingRequestId == request) activePendingRequestId = null
                         val action = permit.grant(request, session)
                         if (action != null) {
                             setLaunchComponent(app)
                             startHeartbeat()
                             action.run()
                             mainScope.launch {
-                                reportCurrentSnapshotOnMain(session, forceMetadata = true)
+                                if (permit.allowed()) {
+                                    reportCurrentSnapshotOnMain(session, forceMetadata = true)
+                                }
                             }
                             pushCachedLrcOnWorker(session)
                             pushCachedTimedTextOnWorker(session)
                         } else {
+                            // 快速切歌时可能已有更新的会话申请在途或已授权：绝不误停新歌或误释放新会话
+                            if (permit.allowed() || permit.hasPending()) {
+                                AppLogger.i(TAG, "忽略过期会话授权（已有新请求或有效会话）: req=$request session=$session")
+                                return
+                            }
                             // 播放意图已取消：确保停声、上报 PAUSED 并释放会话
                             mainScope.launch {
+                                if (permit.allowed() || permit.hasPending()) return@launch
                                 onForcePauseCallback?.invoke()
                                 resolvePlayerManager()?.pause()
                                 reportFactsForSessionOnMain(session, Wire.ReportedState.PAUSED)
                                 postWorkerSafely {
-                                    playbackClient?.release("cancelled_intent")
+                                    if (!permit.allowed() && !permit.hasPending()) {
+                                        playbackClient?.release("cancelled_intent")
+                                    }
                                 }
                             }
                         }
@@ -469,16 +543,19 @@ object SimoCompanionManager {
 
                     override fun rejected(request: String, code: Int, message: String?) {
                         AppLogger.w(TAG, "小宇宙播放会话被拒绝: code=$code msg=$message")
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "PlayPermit 拒绝 code=$code msg=${message.orEmpty()}")
                         permit.reject(request)
                         forcePauseOnMain()
                     }
 
                     override fun revoked(session: String, reason: Int, message: String?) {
                         AppLogger.i(TAG, "小宇宙播放会话被回收: reason=$reason msg=$message")
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "PlayPermit 回收 reason=$reason")
                         permit.dropSession()
                         focusCooldown.trigger()
                         stopHeartbeat()
                         mainScope.launch {
+                            onDuckChangedCallback?.invoke(false)
                             onForcePauseCallback?.invoke()
                             resolvePlayerManager()?.pause()
                             reportFactsForSessionOnMain(session, Wire.ReportedState.PAUSED)
@@ -487,23 +564,46 @@ object SimoCompanionManager {
 
                     override fun command(session: String, id: String, command: String, args: Bundle?) {
                         AppLogger.i(TAG, "收到小宇宙指令: cmd=$command")
-                        val received = reasonBundle(null).apply { putString("phase", "received") }
-                        playbackClient?.acknowledge(id, Wire.ResultCode.OK, received)
+                        val pm = resolvePlayerManager()
+                        val isToggle = command == Wire.CompanionCommand.PLAY_PAUSE
+                        // StateFlow.value 线程安全，绝不直接跨线程访问 ExoPlayer
+                        val currentlyPlaying = pm?.isPlaying?.value == true || pm?.playWhenReady?.value == true
+                        val startsOutput = command == Wire.CompanionCommand.PLAY ||
+                            command == Wire.CompanionCommand.REPLAY ||
+                            (isToggle && !currentlyPlaying)
+                        val isStopOrPause = command == Wire.CompanionCommand.PAUSE ||
+                            command == Wire.CompanionCommand.STOP ||
+                            (isToggle && currentlyPlaying)
 
-                        val isStopOrPause = command == Wire.CompanionCommand.PAUSE || command == Wire.CompanionCommand.STOP
+                        // 严格对齐悦听 & 官方 CompanionIntegration：过期 session 播放命令返回 STALE
+                        if (startsOutput && !permit.allowCommandPlay(session)) {
+                            AppLogger.w(TAG, "拒绝过期会话播放指令: cmd=$command")
+                            val stale = reasonBundle("stale_session").apply { putString("phase", "completed") }
+                            playbackClient?.acknowledge(id, Wire.ResultCode.STALE, stale)
+                            return
+                        }
+
                         if (isStopOrPause) {
-                            if (permit.hasPending()) permit.cancelPending()
+                            cancelPlayIntent()
                         } else if (!session.isNullOrBlank()) {
-                            permit.authorizeAction(session)
+                            if (!permit.allowed()) permit.authorizeAction(session)
                             playbackClient?.adoptActionSession(session)
                             startHeartbeat()
                         }
+
+                        val received = reasonBundle(null).apply { putString("phase", "received") }
+                        playbackClient?.acknowledge(id, Wire.ResultCode.OK, received)
 
                         handleHostCommand(session, id, command, args)
                     }
 
                     override fun focus(session: String, change: Int) {
                         AppLogger.i(TAG, "收到小宇宙音频焦点变更: change=$change")
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "focus change=$change")
+                        if (change > 0) {
+                            mainScope.launch { onDuckChangedCallback?.invoke(false) }
+                            return
+                        }
                         if (change < 0) {
                             val permanentLoss = change == AudioManager.AUDIOFOCUS_LOSS
                             if (permanentLoss) {
@@ -513,10 +613,12 @@ object SimoCompanionManager {
                             } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                                 permit.invalidate()
                             } else {
-                                // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK：无需停声
+                                // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK：不中断播放，平滑降音让导航播报更清晰
+                                mainScope.launch { onDuckChangedCallback?.invoke(true) }
                                 return
                             }
                             mainScope.launch {
+                                onDuckChangedCallback?.invoke(false)
                                 onForcePauseCallback?.invoke()
                                 resolvePlayerManager()?.pause()
                                 reportFactsForSessionOnMain(session, Wire.ReportedState.PAUSED)
@@ -661,7 +763,10 @@ object SimoCompanionManager {
                         Wire.ResultCode.OK
                     }
                     Wire.CompanionCommand.SET_PLAY_MODE -> {
-                        val modeInt = args?.getInt("playMode", -1) ?: -1
+                        val modeInt = args?.getInt(Wire.PlaybackProtocol.EXTRA_PLAY_MODE, -1)
+                            ?.takeIf { it >= 0 }
+                            ?: args?.getInt("playMode", -1)
+                            ?: -1
                         applyPlayMode(pm, modeInt)
                         Wire.ResultCode.OK
                     }
@@ -678,6 +783,11 @@ object SimoCompanionManager {
                         }
                     }
                     Wire.CompanionCommand.PLAY_FAVORITES -> executePlayFavorites(pm)
+                    Wire.CompanionCommand.SEARCH -> {
+                        bringUiToFront()
+                        _openSearchRequests.tryEmit(Unit)
+                        Wire.ResultCode.OK
+                    }
                     Wire.CompanionCommand.SEARCH_AND_PLAY -> executeSearchAndPlay(pm, args)
                     Wire.CompanionCommand.OPEN_LIBRARY -> {
                         bringUiToFront()
@@ -706,8 +816,16 @@ object SimoCompanionManager {
                         lyricBarEnabled = false
                         Wire.ResultCode.OK
                     }
-                    Wire.CompanionCommand.DUCK,
-                    Wire.CompanionCommand.UNDUCK -> Wire.ResultCode.OK
+                    Wire.CompanionCommand.DUCK -> {
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "指令 DUCK")
+                        onDuckChangedCallback?.invoke(true)
+                        Wire.ResultCode.OK
+                    }
+                    Wire.CompanionCommand.UNDUCK -> {
+                        com.lin0721.linmusic.core.log.CarDiagnostics.record("SIMO", "指令 UNDUCK")
+                        onDuckChangedCallback?.invoke(false)
+                        Wire.ResultCode.OK
+                    }
                     else -> Wire.ResultCode.DENIED
                 }
             }.getOrElse { e ->
@@ -735,6 +853,8 @@ object SimoCompanionManager {
     private fun startObservingPlayer() {
         observationJob?.cancel()
         observationJob = mainScope.launch {
+            // 避免在 Application.onCreate() 后抢在 Activity.onCreate() 前主线程同步构造整个 PlayerManager 依赖图
+            com.lin0721.linmusic.core.log.CarDiagnostics.awaitFirstFrameOrTimeout(2_500L)
             var pm: PlayerManager? = null
             repeat(20) {
                 pm = resolvePlayerManager()
@@ -809,7 +929,7 @@ object SimoCompanionManager {
         val title = track?.mediaMetadata?.title?.toString().orEmpty()
         val artist = track?.mediaMetadata?.artist?.toString().orEmpty()
         val album = track?.mediaMetadata?.albumTitle?.toString().orEmpty()
-        val artUri = track?.mediaMetadata?.artworkUri?.toString().orEmpty()
+        val artUri = filterHttpArtUri(track?.mediaMetadata?.artworkUri?.toString().orEmpty())
         val rawPosMs = pm.currentPositionExact().coerceAtLeast(0L)
         val durMs = pm.duration.value.coerceAtLeast(0L)
         val queueSize = pm.queue.value.size
@@ -1173,6 +1293,18 @@ internal class SimoCooldownGuard(
     }
 }
 
+/** 仅允许 http/https 封面 URI 上报小宇宙（对齐悦听）。 */
+internal fun filterHttpArtUri(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        ""
+    }
+}
+
 /** 切歌判定：mediaId 非空且与上次歌词归属曲目不同时应立即清空旧歌词 */
 internal fun shouldClearLyricsOnTrackChange(mediaId: String, lastMediaId: String): Boolean =
     mediaId.isNotBlank() && mediaId != lastMediaId
@@ -1181,7 +1313,8 @@ internal fun shouldClearLyricsOnTrackChange(mediaId: String, lastMediaId: String
  * 构建经严格清洗的小宇宙 TimedTextTrack：
  * - 过滤空白行/空白词；
  * - 强制行级 startMs 严格递增、endMs > startMs；
- * - 强制词级 wStart >= prevWordEnd、wEnd > wStart 且不超过行尾，防止 SDK 抛出 Invalid cue text。
+ * - 强制词级 wStart >= prevWordEnd、wEnd > wStart 且不超过行尾；
+ * - 严格满足 SDK `text.indexOf(word.text, cursor) >= 0` 与行+词总字符上限校验，防止 Invalid cue text 崩溃。
  */
 internal fun buildSanitizedTimedTextTrack(
     mediaId: String,
@@ -1217,25 +1350,32 @@ internal fun buildSanitizedTimedTextTrack(
         if (endMs <= startMs) continue
 
         val timedWords = ArrayList<TimedTextTrack.Word>()
+        var lineWordChars = 0
         if (line.words.isNotEmpty()) {
             var prevWordEnd = startMs
+            var cursor = 0
             for (w in line.words) {
                 if (timedWords.size >= Wire.TimedTextProtocol.MAX_WORDS_PER_LINE) break
                 if (totalWords >= Wire.TimedTextProtocol.MAX_WORDS) break
                 if (prevWordEnd >= endMs) break
                 val safeWord = w.text.take(4096)
                 if (safeWord.trim().isEmpty()) continue
+                if (totalChars + lineText.length + lineWordChars + safeWord.length > Wire.TimedTextProtocol.MAX_TEXT_CHARS) break
+                val idx = lineText.indexOf(safeWord, cursor)
+                if (idx < 0) continue
                 val wStart = (startMs + w.startOffsetMs).coerceIn(prevWordEnd, endMs - 1L)
                 val wEnd = (wStart + w.durationMs.coerceAtLeast(1L)).coerceIn(wStart + 1L, endMs)
                 if (wEnd <= wStart || wStart < prevWordEnd) continue
                 timedWords.add(TimedTextTrack.Word(wStart, wEnd, safeWord))
                 prevWordEnd = wEnd
+                cursor = idx + safeWord.length
+                lineWordChars += safeWord.length
                 totalWords++
             }
         }
         timedLines.add(TimedTextTrack.Line(startMs, endMs, lineText, timedWords))
         prevLineStartMs = startMs
-        totalChars += lineText.length
+        totalChars += lineText.length + lineWordChars
     }
 
     return TimedTextTrack(TimedTextTrack.Kind.LYRICS, safeMediaId, revision, timedLines)

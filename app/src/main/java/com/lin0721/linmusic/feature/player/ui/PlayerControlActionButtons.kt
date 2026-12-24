@@ -6,6 +6,8 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -131,12 +133,56 @@ fun PlayerActionRow(
     }
 }
 
-// 音质短标签：跟随主题色，文案变化与出现/消失淡入淡出，点击弹出详情
+// 音质短标签：手机维持紧凑文字；车机升级为显眼「音效 · 音质」药丸按钮（无音质标签时仍显示「音效」）
 @Composable
 internal fun QualityBadgeText(
     label: String?,
     onClick: (() -> Unit)?
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
+    if (isCarEnv) {
+        val pillText = if (!label.isNullOrBlank()) "音效 · $label" else "音效"
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .then(
+                    if (onClick != null) {
+                        Modifier.pressable(MelodiaPress.Pill, shape = RoundedCornerShape(14.dp), onClick = onClick)
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = MelodiaIcons.Tune,
+                contentDescription = "JamesDSP 音效",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = pillText,
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        return
+    }
     val motion = LocalUiMotion.current
     AnimatedContent(
         targetState = label,

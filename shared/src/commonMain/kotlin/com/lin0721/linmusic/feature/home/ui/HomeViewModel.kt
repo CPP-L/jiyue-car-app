@@ -886,7 +886,7 @@ class HomeViewModel(
 
     fun logout() {
         viewModelScope.launch {
-            accountSwitcher.logoutCurrent()
+            accountSwitcher.logoutCurrentAccount()
             _toastEvent.emit(AppI18n.current.home.toastLoggedOut)
         }
     }

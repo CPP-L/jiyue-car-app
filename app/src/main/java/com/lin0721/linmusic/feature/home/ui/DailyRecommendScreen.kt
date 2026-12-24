@@ -1029,6 +1029,10 @@ private fun rememberPreloadedHeaderCovers(target: List<String>): List<String> {
 
 @Composable
 private fun HeaderBlurredBackdrop(coverUrls: List<String>) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         val covers = remember(coverUrls) {
             if (coverUrls.isEmpty()) emptyList()
@@ -1036,7 +1040,7 @@ private fun HeaderBlurredBackdrop(coverUrls: List<String>) {
         }
 
         if (covers.isNotEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!isCarEnv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1052,7 +1056,7 @@ private fun HeaderBlurredBackdrop(coverUrls: List<String>) {
                     }
                 }
             } else {
-                // API < 31 不支持 blur，退化为首封面
+                // API < 31 或极越车机环境跳过 26dp 实时模糊，直接显示缩略首封面
                 BackdropTile(covers[0], Modifier.fillMaxSize())
             }
             Box(modifier = Modifier.fillMaxSize().background(HeaderBlurDim))
@@ -1089,7 +1093,13 @@ private fun HeaderBlurredBackdrop(coverUrls: List<String>) {
 
 @Composable
 private fun BackdropTile(url: String, modifier: Modifier) {
-    val model = remember(url) { neteaseSizedCover(url, BACKDROP_COVER_PX) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val model = remember(url) {
+        coil3.request.ImageRequest.Builder(context)
+            .data(neteaseSizedCover(url, BACKDROP_COVER_PX))
+            .size(128, 128)
+            .build()
+    }
     SubcomposeAsyncImage(
         model = model,
         contentDescription = null,

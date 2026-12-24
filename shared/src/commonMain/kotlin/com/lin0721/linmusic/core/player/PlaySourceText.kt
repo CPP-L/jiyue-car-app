@@ -20,6 +20,7 @@ fun playSourceText(playContext: String?, podcastRadioName: String): Pair<String,
         "链接" -> p.playingFromPrefix to AppI18n.current.common.linkSourceLabel
         "style_favourite" -> p.playingFromPrefix to AppI18n.current.explore.music.favouriteInStyle
         "intelligence" -> p.playingFromPrefix to p.sourceHeartMode
+        "similar_roaming" -> p.playingFromPrefix to "相似漫游"
         PlaybackController.CONTEXT_PERSONAL_FM -> p.playingFromPrefix to p.sourcePersonalFm
         PlaybackController.CONTEXT_PODCAST -> p.playingFromPodcastPrefix to podcastRadioName.ifBlank { p.sourcePodcastFallback }
         else -> when {

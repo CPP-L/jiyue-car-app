@@ -17,9 +17,9 @@ import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackMode
 import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackModeState
 import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackModeStore
 import com.lin0721.linmusic.core.log.AppLogger
-import com.lin0721.linmusic.core.player.CarAudioEffectConfig
-import com.lin0721.linmusic.core.player.CarAudioPreset
 import com.lin0721.linmusic.core.player.CrossfadePolicy
+import com.lin0721.linmusic.core.player.JamesDspConfig
+import com.lin0721.linmusic.core.player.JamesDspPreset
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PodcastSpeedPolicy
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricAlign
@@ -124,10 +124,21 @@ class SettingsPreferences(
         private val KEY_SMART_CROSSFADE_ENABLED = booleanPreferencesKey("smart_crossfade_enabled")
         // 音量平衡（整曲响度归一化），默认 false
         private val KEY_LOUDNESS_NORMALIZATION_ENABLED = booleanPreferencesKey("loudness_normalization_enabled")
-        // 车载音效预设（默认原声直通）
-        private val KEY_CAR_AUDIO_PRESET = stringPreferencesKey("car_audio_preset")
-        // 车载独立响度均衡开关（默认严格为 false）
-        private val KEY_CAR_AUDIO_LOUDNESS = booleanPreferencesKey("car_audio_loudness_enabled")
+        // RootlessJamesDSP / libjamesdsp 进程内音效配置（默认关闭，零介入直通）
+        private val KEY_JDSP_ENABLED = booleanPreferencesKey("jdsp_enabled")
+        private val KEY_JDSP_PRESET = stringPreferencesKey("jdsp_preset")
+        private val KEY_JDSP_BASS_DB = floatPreferencesKey("jdsp_bass_db")
+        private val KEY_JDSP_TUBE_LEVEL = floatPreferencesKey("jdsp_tube_level")
+        private val KEY_JDSP_STEREO_WIDTH = floatPreferencesKey("jdsp_stereo_width")
+        private val KEY_JDSP_CROSSFEED = intPreferencesKey("jdsp_crossfeed_mode")
+        private val KEY_JDSP_REVERB = intPreferencesKey("jdsp_reverb_preset")
+        private val KEY_JDSP_COMPANDER = booleanPreferencesKey("jdsp_compander_enabled")
+        private val KEY_JDSP_EQ_ENABLED = booleanPreferencesKey("jdsp_eq_enabled")
+        private val KEY_JDSP_EQ_GAINS = stringPreferencesKey("jdsp_eq_gains")
+        private val KEY_JDSP_LIMITER_DB = floatPreferencesKey("jdsp_limiter_db")
+        private val KEY_JDSP_POST_GAIN_DB = floatPreferencesKey("jdsp_post_gain_db")
+        private val KEY_JDSP_LOW_POWER_EQ_ONLY = booleanPreferencesKey("jdsp_low_power_eq_only")
+        private val KEY_JDSP_CUSTOM_PRESETS = stringPreferencesKey("jdsp_custom_presets")
         // 独占输出，默认 false
         private val KEY_EXCLUSIVE_OUTPUT = booleanPreferencesKey("exclusive_output")
         // 默认播放顺序，默认 "loop" (列表循环)
@@ -620,23 +631,68 @@ class SettingsPreferences(
         }
     }
 
-    // 车载音效配置（默认原声直通且响度均衡严格为 false）
-    val carAudioEffectConfig: Flow<CarAudioEffectConfig> = dataStore.data.map { prefs ->
-        CarAudioEffectConfig(
-            preset = CarAudioPreset.fromKey(prefs[KEY_CAR_AUDIO_PRESET]),
-            loudnessEnabled = prefs[KEY_CAR_AUDIO_LOUDNESS] ?: false
-        )
+    // RootlessJamesDSP / libjamesdsp 音效配置（默认关闭直通）
+    val jamesDspConfig: Flow<JamesDspConfig> = dataStore.data.map { prefs ->
+        JamesDspConfig(
+            enabled = prefs[KEY_JDSP_ENABLED] ?: false,
+            presetKey = prefs[KEY_JDSP_PRESET] ?: JamesDspPreset.FLAT.key,
+            bassBoostDb = prefs[KEY_JDSP_BASS_DB] ?: 0f,
+            tubeLevel = prefs[KEY_JDSP_TUBE_LEVEL] ?: 0f,
+            stereoWidth = prefs[KEY_JDSP_STEREO_WIDTH] ?: 0f,
+            crossfeedMode = prefs[KEY_JDSP_CROSSFEED] ?: -1,
+            reverbPreset = prefs[KEY_JDSP_REVERB] ?: -1,
+            companderEnabled = prefs[KEY_JDSP_COMPANDER] ?: false,
+            eqEnabled = prefs[KEY_JDSP_EQ_ENABLED] ?: false,
+            eqGains = JamesDspConfig.parseEqGains(prefs[KEY_JDSP_EQ_GAINS]),
+            limiterThresholdDb = prefs[KEY_JDSP_LIMITER_DB] ?: -0.5f,
+            postGainDb = prefs[KEY_JDSP_POST_GAIN_DB] ?: 0f,
+            lowPowerEqOnly = prefs[KEY_JDSP_LOW_POWER_EQ_ONLY] ?: false,
+        ).sanitized()
     }.distinctUntilChanged()
 
-    suspend fun saveCarAudioPreset(preset: CarAudioPreset) {
+    suspend fun saveJamesDspConfig(config: JamesDspConfig) {
+        val safe = config.sanitized()
         dataStore.edit { prefs ->
-            prefs[KEY_CAR_AUDIO_PRESET] = preset.key
+            prefs[KEY_JDSP_ENABLED] = safe.enabled
+            prefs[KEY_JDSP_PRESET] = safe.presetKey
+            prefs[KEY_JDSP_BASS_DB] = safe.bassBoostDb
+            prefs[KEY_JDSP_TUBE_LEVEL] = safe.tubeLevel
+            prefs[KEY_JDSP_STEREO_WIDTH] = safe.stereoWidth
+            prefs[KEY_JDSP_CROSSFEED] = safe.crossfeedMode
+            prefs[KEY_JDSP_REVERB] = safe.reverbPreset
+            prefs[KEY_JDSP_COMPANDER] = safe.companderEnabled
+            prefs[KEY_JDSP_EQ_ENABLED] = safe.eqEnabled
+            prefs[KEY_JDSP_EQ_GAINS] = JamesDspConfig.serializeEqGains(safe.eqGains)
+            prefs[KEY_JDSP_LIMITER_DB] = safe.limiterThresholdDb
+            prefs[KEY_JDSP_POST_GAIN_DB] = safe.postGainDb
+            prefs[KEY_JDSP_LOW_POWER_EQ_ONLY] = safe.lowPowerEqOnly
         }
     }
 
-    suspend fun saveCarAudioLoudness(enabled: Boolean) {
+    suspend fun applyJamesDspPreset(preset: JamesDspPreset) {
+        saveJamesDspConfig(JamesDspConfig.fromPreset(preset, enabled = true))
+    }
+
+    val jamesDspCustomPresets: Flow<List<com.lin0721.linmusic.core.player.JamesDspCustomPreset>> = dataStore.data.map { prefs ->
+        com.lin0721.linmusic.core.player.JamesDspCustomPreset.parseList(prefs[KEY_JDSP_CUSTOM_PRESETS])
+    }.distinctUntilChanged()
+
+    suspend fun saveJamesDspCustomPreset(name: String, config: JamesDspConfig) {
+        val id = "p_${System.currentTimeMillis()}"
+        val entry = com.lin0721.linmusic.core.player.JamesDspCustomPreset(id = id, name = name, config = config).sanitized()
         dataStore.edit { prefs ->
-            prefs[KEY_CAR_AUDIO_LOUDNESS] = enabled
+            val current = com.lin0721.linmusic.core.player.JamesDspCustomPreset.parseList(prefs[KEY_JDSP_CUSTOM_PRESETS])
+            val updated = (listOf(entry) + current.filterNot { it.name == entry.name })
+                .take(com.lin0721.linmusic.core.player.JamesDspCustomPreset.MAX_COUNT)
+            prefs[KEY_JDSP_CUSTOM_PRESETS] = com.lin0721.linmusic.core.player.JamesDspCustomPreset.serializeList(updated)
+        }
+    }
+
+    suspend fun deleteJamesDspCustomPreset(id: String) {
+        dataStore.edit { prefs ->
+            val current = com.lin0721.linmusic.core.player.JamesDspCustomPreset.parseList(prefs[KEY_JDSP_CUSTOM_PRESETS])
+            val updated = current.filterNot { it.id == id }
+            prefs[KEY_JDSP_CUSTOM_PRESETS] = com.lin0721.linmusic.core.player.JamesDspCustomPreset.serializeList(updated)
         }
     }
 

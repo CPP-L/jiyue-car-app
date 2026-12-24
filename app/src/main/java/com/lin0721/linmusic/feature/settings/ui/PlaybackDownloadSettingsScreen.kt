@@ -122,8 +122,17 @@ fun PlaybackSettingsView(viewModel: SettingsViewModel) {
         viewModel.refreshFfmpegCatalog()
     }
 
-    // 渲染播放的子设置项
+    // 渲染播放的子设置项（车载 JamesDSP 音效在在线/纯本地模式下始终可见）
     SettingsPageColumn {
+        item {
+            SettingsGroupCard("JamesDSP 音效") {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.padding(horizontal = MelodiaSpacing.md, vertical = 12.dp)
+                ) {
+                    com.lin0721.linmusic.feature.player.ui.CarAudioEffectSection(showHeader = false)
+                }
+            }
+        }
         item {
             SettingsGroupCard(sectionTitles[0]) {
                 val enabledButtonsSummary = remember(notificationButtons, pd, sys, listSeparator) {

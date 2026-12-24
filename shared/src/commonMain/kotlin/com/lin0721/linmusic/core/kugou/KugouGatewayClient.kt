@@ -1,4 +1,4 @@
-﻿package com.lin0721.linmusic.core.kugou
+package com.lin0721.linmusic.core.kugou
 
 import com.lin0721.linmusic.core.AppEnvironment
 import com.lin0721.linmusic.core.auth.UserPreferences
@@ -110,7 +110,15 @@ class KugouGatewayClient(
     private val client: OkHttpClient = okHttpClient ?: OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .addInterceptor(
-            HttpLoggingInterceptor { message -> AppLogger.d("KugouHttp", message) }.apply {
+            HttpLoggingInterceptor { message ->
+                AppLogger.d(
+                    "KugouHttp",
+                    message.replace(
+                        Regex("""([?&](?:token|auth|qrcode|ptsigx|ptqrtoken)=)[^&\s]+""", RegexOption.IGNORE_CASE),
+                        "$1██"
+                    )
+                )
+            }.apply {
                 level = if (AppEnvironment.isDebug) {
                     HttpLoggingInterceptor.Level.BASIC
                 } else {

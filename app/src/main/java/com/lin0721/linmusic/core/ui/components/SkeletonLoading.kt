@@ -47,6 +47,14 @@ import com.lin0721.linmusic.core.ui.icons.MusicNote
 // 扫光骨架屏背景：surfaceVariant/surface 之间无限循环平移渐变，贴合项目深色低调基调
 @Composable
 fun Modifier.shimmerBackground(shape: Shape = RectangleShape): Modifier {
+    val context = LocalContext.current
+    val isCarEnv = remember(context) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(context)
+    }
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    if (isCarEnv) {
+        return this.background(color = base.copy(alpha = 0.72f), shape = shape)
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val translateAnim by transition.animateFloat(
         initialValue = -600f,
@@ -57,7 +65,6 @@ fun Modifier.shimmerBackground(shape: Shape = RectangleShape): Modifier {
         ),
         label = "shimmer_translate"
     )
-    val base = MaterialTheme.colorScheme.surfaceVariant
     val highlight = MaterialTheme.colorScheme.surface
     val brush = Brush.linearGradient(
         colors = listOf(base, highlight, base),

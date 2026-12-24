@@ -179,14 +179,17 @@ fun buildPlaybackQualityDetailItems(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaybackQualityDetailSheet(
-    display: PlaybackQualityDisplay,
+    display: PlaybackQualityDisplay?,
     onDismiss: () -> Unit
 ) {
     val audioStrings = S.player.audio
     val qualityStrings = S.settingsDetail.qualitySources
     val items = remember(display, audioStrings, qualityStrings) {
-        val quality = display.quality ?: PlaybackQuality(mediaId = display.source?.mediaId.orEmpty())
-        buildPlaybackQualityDetailItems(quality, display.source, audioStrings)
+        if (display == null) emptyList()
+        else {
+            val quality = display.quality ?: PlaybackQuality(mediaId = display.source?.mediaId.orEmpty())
+            buildPlaybackQualityDetailItems(quality, display.source, audioStrings)
+        }
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val nestedScrollConnection = remember(sheetState) {
@@ -223,25 +226,26 @@ fun PlaybackQualityDetailSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(start = MelodiaSpacing.lg, end = MelodiaSpacing.lg, bottom = safeBottomPadding)
         ) {
-            // 车载音效置顶展示：确保 4 个预设与“响度均衡”开关始终完全露在极越底部 Dock 上方
+            // 车载音效置顶展示：确保预设与开关始终完全露在极越底部 Dock 上方
             CarAudioEffectSection()
 
-            Spacer(modifier = Modifier.height(MelodiaSpacing.lg))
+            if (items.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(MelodiaSpacing.lg))
 
-            Text(
-                text = audioStrings.qualityDetailTitle,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
-            )
+                Text(
+                    text = audioStrings.qualityDetailTitle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
+                )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MelodiaColors.Overlay.copy(alpha = 0.05f))
-            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MelodiaColors.Overlay.copy(alpha = 0.05f))
+                ) {
                 items.forEachIndexed { index, item ->
                     Row(
                         modifier = Modifier
@@ -274,6 +278,7 @@ fun PlaybackQualityDetailSheet(
                         )
                     }
                 }
+            }
             }
         }
     }

@@ -94,11 +94,22 @@ fun HomeSharedHeader(
         isKugouEnabled = isKugouEnabled,
         neteaseSizeParam = "200y200"
     )
+    val headerContext = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(headerContext) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(headerContext)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .zIndex(2f)
             .paneBackdrop(MaterialTheme.colorScheme.background)
+            .then(
+                if (isCarEnv) {
+                    Modifier.background(MaterialTheme.colorScheme.background.copy(alpha = 0.88f))
+                } else {
+                    Modifier
+                }
+            )
             .statusBarsPadding()
     ) {
         Row(

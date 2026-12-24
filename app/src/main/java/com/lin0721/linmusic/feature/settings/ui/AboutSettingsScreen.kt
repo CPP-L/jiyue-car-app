@@ -174,6 +174,7 @@ fun AboutSettingsView(viewModel: SettingsViewModel) {
                 val currentLogLevel = runCatching { AppLogger.LogLevel.valueOf(logLevelStr) }
                     .getOrDefault(AppLogger.LogLevel.WARN)
                 var showLogLevelSheet by remember { mutableStateOf(false) }
+                var showCarDiagnosticsDialog by remember { mutableStateOf(false) }
                 val coroutineScope = rememberCoroutineScope()
                 val saveLogsLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.CreateDocument("text/plain")
@@ -194,6 +195,15 @@ fun AboutSettingsView(viewModel: SettingsViewModel) {
                     }
                 }
 
+                SettingsRow(
+                    title = "车机实时诊断日志",
+                    subtitle = "查看掉帧统计、JamesDSP 耗时、小宇宙事件与崩溃堆栈（拍照排障）",
+                    onClick = { showCarDiagnosticsDialog = true }
+                )
+                if (showCarDiagnosticsDialog) {
+                    CarDiagnosticsDialog(onDismiss = { showCarDiagnosticsDialog = false })
+                }
+                HorizontalDivider(color = MelodiaColors.Divider)
                 SettingsRow(
                     title = accountAbout.logLevelTitle,
                     subtitle = accountAbout.logLevelSubtitle(logLevelLabel(currentLogLevel, accountAbout)),

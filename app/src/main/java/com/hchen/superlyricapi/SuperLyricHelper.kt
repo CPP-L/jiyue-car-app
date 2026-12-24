@@ -2,13 +2,24 @@ package com.hchen.superlyricapi
 
 import android.os.IBinder
 import android.os.RemoteException
+import android.os.SystemClock
 import com.lin0721.linmusic.core.log.AppLogger
 
 object SuperLyricHelper {
     private const val TAG = "SuperLyricHelper"
+    private const val PROBE_RETRY_INTERVAL_MS = 60_000L
 
     @Volatile
     private var mManager: ISuperLyricManager? = null
+
+    // 服务未挂载时限频重探，每次逐句发送都反射查询并刷日志没有意义
+    private var lastProbeFailedAtMs = 0L
+
+    @Volatile
+    private var unavailableLogged = false
+
+    private class ServiceUnavailableException(message: String, cause: Throwable? = null) :
+        IllegalStateException(message, cause)
 
     val isAvailable: Boolean
         get() {
@@ -27,7 +38,7 @@ object SuperLyricHelper {
             mManager?.sendLyric(data)
             true
         } catch (e: Exception) {
-            AppLogger.w(TAG, "sendLyric 失败: ${e.message}")
+            logFailure("sendLyric", e)
             false
         }
     }
@@ -39,7 +50,7 @@ object SuperLyricHelper {
             mManager?.sendStop(data)
             true
         } catch (e: Exception) {
-            AppLogger.w(TAG, "sendStop 失败: ${e.message}")
+            logFailure("sendStop", e)
             false
         }
     }
@@ -50,7 +61,7 @@ object SuperLyricHelper {
             mManager?.registerPublisher()
             true
         } catch (e: Exception) {
-            AppLogger.w(TAG, "registerPublisher 失败: ${e.message}")
+            logFailure("registerPublisher", e)
             false
         }
     }
@@ -61,7 +72,7 @@ object SuperLyricHelper {
             mManager?.unregisterPublisher()
             true
         } catch (e: Exception) {
-            AppLogger.w(TAG, "unregisterPublisher 失败: ${e.message}")
+            logFailure("unregisterPublisher", e)
             false
         }
     }
@@ -75,9 +86,24 @@ object SuperLyricHelper {
         }
     }
 
+    private fun logFailure(action: String, e: Exception) {
+        if (e !is ServiceUnavailableException) {
+            AppLogger.w(TAG, "$action 失败: ${e.message}")
+            return
+        }
+        if (unavailableLogged) return
+        unavailableLogged = true
+        AppLogger.w(TAG, "$action 失败: ${e.message}，服务恢复前不再记录")
+    }
+
     @Synchronized
     private fun ensureManager() {
         if (mManager != null) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (lastProbeFailedAtMs != 0L && now - lastProbeFailedAtMs < PROBE_RETRY_INTERVAL_MS) {
+            throw ServiceUnavailableException("SuperLyric 服务未挂载")
+        }
 
         try {
             val smClass = Class.forName("android.os.ServiceManager")
@@ -85,13 +111,16 @@ object SuperLyricHelper {
             val iBinder = getServiceMethod.invoke(null, "super_lyric") as? IBinder
                 ?: throw IllegalStateException("SuperLyric 服务未挂载")
 
-            mManager = ISuperLyricManager.Stub.asInterface(iBinder)
             iBinder.linkToDeath({
                 mManager = null
             }, 0)
+            mManager = ISuperLyricManager.Stub.asInterface(iBinder)
+            lastProbeFailedAtMs = 0L
+            unavailableLogged = false
         } catch (e: Exception) {
             mManager = null
-            throw IllegalStateException("获取 SuperLyricManager 失败: ${e.message}", e)
+            lastProbeFailedAtMs = now
+            throw ServiceUnavailableException("获取 SuperLyricManager 失败: ${e.message}", e)
         }
     }
 

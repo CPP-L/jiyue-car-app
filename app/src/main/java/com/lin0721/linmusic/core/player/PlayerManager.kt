@@ -230,6 +230,8 @@ class PlayerManager(
 
     private val controllerHolder = MediaControllerHolder(context)
     private val playbackQueue = PlaybackQueue()
+    private val skipDebouncer = SkipDebouncer()
+    private var pendingSkipDebounceJob: Job? = null
     private val progress = PlaybackProgressTracker(scope, controllerHolder)
     private val stateStore = PlaybackStateStore(scope, playbackPreferences)
     private val coverPreloader = TrackCoverPreloader(context)
@@ -515,6 +517,7 @@ class PlayerManager(
     suspend fun awaitQueueRestored() = queueRestored.await()
 
     init {
+        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("PlayerManager.init")
         AppLogger.i(TAG, "PlayerManager 初始化 instanceId=${System.identityHashCode(this)}")
         networkGuard.register()
         registerAudioDeviceCallback()
@@ -952,8 +955,50 @@ class PlayerManager(
         if (playbackQueue.extend(items)) saveQueueState()
     }
 
+    private fun cancelPendingDebouncedSkip() {
+        pendingSkipDebounceJob?.cancel()
+        pendingSkipDebounceJob = null
+        skipDebouncer.reset()
+    }
+
+    private fun dispatchDebouncedSkip(step: Int) {
+        when (val action = skipDebouncer.onSkip(step, SystemClock.elapsedRealtime())) {
+            is SkipDebouncer.Action.ExecuteNow -> {
+                pendingSkipDebounceJob?.cancel()
+                pendingSkipDebounceJob = null
+                val targetIndex = playbackQueue.indexByDelta(action.delta)
+                if (targetIndex >= 0) {
+                    com.lin0721.linmusic.core.log.CarDiagnostics.record("SKIP", "立即切歌 step=${action.delta} -> idx=$targetIndex")
+                    flushCurrentPodcastProgress(markFinished = false)
+                    consecutiveErrors = 0
+                    fetchUrlAndPlay(targetIndex, podcastStartPositionFor(targetIndex))
+                }
+            }
+            is SkipDebouncer.Action.Schedule -> {
+                pendingSkipDebounceJob?.cancel()
+                pendingSkipDebounceJob = scope.launch {
+                    delay(action.delayMs)
+                    val delta = skipDebouncer.consumePending(SystemClock.elapsedRealtime())
+                    if (delta == 0 || playbackQueue.isEmpty) return@launch
+                    val targetIndex = playbackQueue.indexByDelta(delta)
+                    if (targetIndex >= 0) {
+                        com.lin0721.linmusic.core.log.CarDiagnostics.recordCoalescedSkip(delta, targetIndex)
+                        flushCurrentPodcastProgress(markFinished = false)
+                        consecutiveErrors = 0
+                        fetchUrlAndPlay(targetIndex, podcastStartPositionFor(targetIndex))
+                    }
+                }
+            }
+            SkipDebouncer.Action.CancelPending -> {
+                pendingSkipDebounceJob?.cancel()
+                pendingSkipDebounceJob = null
+            }
+        }
+    }
+
     // 插播到"下一首"并立即从指定位置播放，保留原队列
     override fun playNextNow(item: QueueItem, startPositionMs: Long) {
+        cancelPendingDebouncedSkip()
         val targetIndex = if (playbackQueue.isEmpty) {
             playbackQueue.replaceAll(listOf(item), 0)
             0
@@ -968,10 +1013,7 @@ class PlayerManager(
 
     override fun playNext() {
         if (playbackQueue.isEmpty) return
-        flushCurrentPodcastProgress(markFinished = false)
-        consecutiveErrors = 0
-        val nextIndex = playbackQueue.nextIndex()
-        fetchUrlAndPlay(nextIndex, podcastStartPositionFor(nextIndex))
+        dispatchDebouncedSkip(1)
     }
 
     override fun playPrevious() {
@@ -980,26 +1022,22 @@ class PlayerManager(
             playbackQueue.playContext.value != PlaybackController.CONTEXT_PODCAST &&
             controllerHolder.currentPosition > PREVIOUS_RESTART_THRESHOLD_MS
         ) {
+            cancelPendingDebouncedSkip()
             seekTo(0)
             return
         }
-        flushCurrentPodcastProgress(markFinished = false)
-        consecutiveErrors = 0
-        val prevIndex = playbackQueue.previousIndex()
-        fetchUrlAndPlay(prevIndex, podcastStartPositionFor(prevIndex))
+        dispatchDebouncedSkip(-1)
     }
 
     // 滑动切歌专用
     override fun skipToPrevious() {
         if (personalFm.isPersonalFm || playbackQueue.isEmpty) return
-        flushCurrentPodcastProgress(markFinished = false)
-        consecutiveErrors = 0
-        val prevIndex = playbackQueue.previousIndex()
-        fetchUrlAndPlay(prevIndex, podcastStartPositionFor(prevIndex))
+        dispatchDebouncedSkip(-1)
     }
 
     override fun playAtIndex(index: Int) {
         if (index < 0 || index >= playbackQueue.size) return
+        cancelPendingDebouncedSkip()
         consecutiveErrors = 0
         if (index == playbackQueue.currentIndex.value) {
             val currentItem = playbackQueue.currentItem()

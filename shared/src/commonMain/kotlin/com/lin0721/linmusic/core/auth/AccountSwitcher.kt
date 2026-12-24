@@ -194,6 +194,18 @@ class AccountSwitcher(
     // 兼容旧入口：切换到指定网易账号
     suspend fun switchTo(uid: Long): Boolean = switchToAccount(AccountId.netease(uid))
 
+    // 退出当前所在账号（任意平台）；仅网易游客沿用 logoutCurrent，本地模式不动后台保留的账号
+    suspend fun logoutCurrentAccount(): AccountId? {
+        val current = userPreferences.currentAccountId.first()
+        if (current == null) {
+            if (userPreferences.currentPlatform.first() == MusicPlatform.NETEASE) {
+                logoutCurrent()
+            }
+            return null
+        }
+        return logout(current)
+    }
+
     // 兼容旧入口：退出当前活跃网易账号，返回退出后的活跃网易账号资料
     suspend fun logoutCurrent(): UserProfile? {
         val currentUid = userPreferences.activeUid.first()

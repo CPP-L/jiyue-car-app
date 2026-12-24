@@ -91,6 +91,13 @@ class PlaybackQueue {
         return if (cur - 1 < 0) playItems.size - 1 else cur - 1
     }
 
+    fun indexByDelta(delta: Int): Int {
+        val total = playItems.size
+        if (total == 0) return -1
+        val mod = delta % total
+        return ((_currentIndex.value + mod) % total + total) % total
+    }
+
     // 按当前播放模式推算下一首曲目，队列不足两首时返回 null
     fun nextItemByMode(): QueueItem? {
         val total = playItems.size

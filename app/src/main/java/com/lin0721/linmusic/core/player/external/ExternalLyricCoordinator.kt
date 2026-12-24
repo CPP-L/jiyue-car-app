@@ -96,11 +96,12 @@ class ExternalLyricCoordinator(
     private fun observeSettings() {
         scope.launch {
             settingsPreferences.superLyricEnabled.collectLatest { enabled ->
+                val wasEnabled = isSuperLyricEnabled
                 isSuperLyricEnabled = enabled
                 if (enabled) {
                     SuperLyricHelper.registerPublisher()
                     dispatchSuperLyricCurrentLine()
-                } else {
+                } else if (wasEnabled) {
                     SuperLyricHelper.unregisterPublisher()
                 }
             }

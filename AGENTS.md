@@ -12,7 +12,7 @@
    - 收到 `revoked()` 或 `AUDIOFOCUS_LOSS` 时，必须同时暂停底层播放器与 `PlayerManager`，上报 `PlaybackFacts(PAUSED)` 并进入 5 秒冷却；严禁在后台或定时轮询中自动抢回 Dock。
 2. **方向盘按键与语音让权**
    - 小宇宙 Host 已安装时，`JiyueRootWheelReader` 与无障碍服务 `onKeyEvent` 必须立即让权（`return false`），由小宇宙统一仲裁方向盘切歌和语音控制，避免与内置 QQ 音乐双切歌。
-   - 严禁随意修改协议字段：`simo_companion_voice_defaults.xml` 与 `simo_companion_appearance_defaults.xml` 保持 `revision="2"`、`ADAPTER_CAPS = 19`、`PRIMARY_KIND = "audio"`、`flags = 0`、`startedBy = "COMPANION_UI"`、`reportMetadata` 第 4 参数为 `mediaId`、`reportState` extras 包含 `"capabilities"`、`command()` 立即先回 `received` 再回 `completed`。
+   - 严禁随意修改协议字段：`simo_companion_voice_defaults.xml` 保持 `revision="5"`、`simo_companion_appearance_defaults.xml` 保持 `revision="4"`、`ADAPTER_CAPS = 95`、`PLAYBACK_CAPS = 90047`、`PRIMARY_KIND = "audio"`、`flags = 0`、`startedBy = "COMPANION_UI"`、`reportMetadata` 第 4 参数为 `mediaId`、`reportState` extras 包含 `"capabilities"`、`command()` 立即先回 `received` 再回 `completed`。
 3. **车机状态栏歌词与防崩校验**
    - 小宇宙 Host 已安装时，隐藏自研悬浮窗歌词，由小宇宙接管车机状态栏原生渲染。
    - `TimedTextTrack`（`pushTimedLyrics`）推送前必须严格过滤空白行/空白词，强制 `startMs` 严格递增且词级时间戳 `wEnd > wStart` 无重叠，防止 SDK 抛出 `IllegalArgumentException: Invalid cue text` 崩溃。

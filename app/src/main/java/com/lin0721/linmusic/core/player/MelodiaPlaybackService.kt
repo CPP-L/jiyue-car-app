@@ -191,6 +191,8 @@ class MelodiaPlaybackService : MediaSessionService() {
 
     private var player: Player? = null
     private var crossfadePlayer: CrossfadePlayer? = null
+    private var primaryJamesDsp: JamesDspAudioProcessor? = null
+    private var secondaryJamesDsp: JamesDspAudioProcessor? = null
     private var remoteSessionPlayer: RemoteSessionPlayer? = null
     private var dlnaSessionPlayer: DlnaSessionPlayer? = null
     private var usbAudio: UsbAudioDeviceManager? = null
@@ -382,14 +384,20 @@ class MelodiaPlaybackService : MediaSessionService() {
         }
         val primaryGainState = TrackGainState()
         val secondaryGainState = TrackGainState()
-        val primaryEqProcessor = CarEqAudioProcessor()
-        val secondaryEqProcessor = CarEqAudioProcessor()
-        val primaryPlayer = ExoPlayer.Builder(this, MelodiaRenderersFactory(this, usbAudio, primaryGainState, primaryEqProcessor))
+        val primaryJamesDsp = JamesDspAudioProcessor().also { this.primaryJamesDsp = it }
+        val secondaryJamesDsp = JamesDspAudioProcessor().also { this.secondaryJamesDsp = it }
+        val primaryPlayer = ExoPlayer.Builder(
+            this,
+            MelodiaRenderersFactory(this, usbAudio, primaryGainState, primaryJamesDsp)
+        )
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buildMelodiaLoadControl())
             .setHandleAudioBecomingNoisy(true)
             .build()
-        val secondaryPlayer = ExoPlayer.Builder(this, MelodiaRenderersFactory(this, usbAudio, secondaryGainState, secondaryEqProcessor))
+        val secondaryPlayer = ExoPlayer.Builder(
+            this,
+            MelodiaRenderersFactory(this, usbAudio, secondaryGainState, secondaryJamesDsp)
+        )
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buildMelodiaLoadControl())
             .setHandleAudioBecomingNoisy(true)
@@ -409,9 +417,9 @@ class MelodiaPlaybackService : MediaSessionService() {
         }
         crossfadePlayer = sessionPlayer
         serviceScope.launch {
-            settingsPreferences.carAudioEffectConfig.collect { config ->
-                primaryEqProcessor.applyConfig(config)
-                secondaryEqProcessor.applyConfig(config)
+            settingsPreferences.jamesDspConfig.collect { jdsp ->
+                primaryJamesDsp.applyConfig(jdsp)
+                secondaryJamesDsp.applyConfig(jdsp)
             }
         }
         playerManager.attachLocalPlayer(sessionPlayer)
@@ -458,6 +466,11 @@ class MelodiaPlaybackService : MediaSessionService() {
                     }
                 }
             )
+            com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.registerDuckControl { ducked ->
+                serviceScope.launch {
+                    sessionPlayer.setDucked(ducked)
+                }
+            }
         }
         if (!simoHostControlsFocus) {
             serviceScope.launch {
@@ -483,17 +496,17 @@ class MelodiaPlaybackService : MediaSessionService() {
         serviceScope.launch {
             combine(
                 offloadBaseEnabled,
-                settingsPreferences.carAudioEffectConfig
-            ) { baseEnabled, carAudio ->
-                baseEnabled && carAudio.isBypass
+                settingsPreferences.jamesDspConfig
+            ) { baseEnabled, jdsp ->
+                baseEnabled && !(jdsp.enabled && JamesDspNative.isAvailable)
             }.distinctUntilChanged().collect { enabled ->
                 primaryPlayer.setAudioOffloadEnabled(enabled)
                 secondaryPlayer.setAudioOffloadEnabled(enabled)
             }
         }
 
-        val initialKeepalive = runBlocking { settingsPreferences.lanLinkBackgroundKeepalive.first() }
-        isLanLinkKeepaliveEnabled = initialKeepalive
+        // 不在主线程 runBlocking 读 DataStore；下方 collector 会立即异步更新 isLanLinkKeepaliveEnabled 与播放器
+        val initialKeepalive = isLanLinkKeepaliveEnabled
         val initialTarget = routingPlaybackController.activeTarget.value
         val initialDlnaTarget = dlnaCastManager.target.value
         val initialPlayer: Player = when {
@@ -683,7 +696,7 @@ class MelodiaPlaybackService : MediaSessionService() {
     override fun onUpdateNotificationAsync(
         session: MediaSession,
         startInForegroundRequired: Boolean
-    ): ListenableFuture<Void> {
+    ): ListenableFuture<Void?> {
         val future = super.onUpdateNotificationAsync(session, startInForegroundRequired)
         future.addListener(
             { syncKeepaliveForegroundState() },
@@ -915,6 +928,7 @@ class MelodiaPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.registerLocalPlayerControl(null, null)
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.registerDuckControl(null)
         playerManager.attachLocalPlayer(null)
         playerManager.setPlaybackPositionSource(null)
         AppLogger.i(TAG, "Service onDestroy instanceId=${System.identityHashCode(this)}")
@@ -941,6 +955,10 @@ class MelodiaPlaybackService : MediaSessionService() {
         dlnaSessionPlayer = null
         crossfadePlayer?.release()
         crossfadePlayer = null
+        primaryJamesDsp?.reset()
+        primaryJamesDsp = null
+        secondaryJamesDsp?.reset()
+        secondaryJamesDsp = null
         player = null
         usbAudio?.stop()
         usbAudio = null
@@ -1563,7 +1581,7 @@ private class MelodiaRenderersFactory(
     context: Context,
     private val usbAudio: UsbAudioDeviceManager,
     private val gainState: TrackGainState,
-    private val carEqProcessor: CarEqAudioProcessor
+    private val jamesDspProcessor: JamesDspAudioProcessor
 ) : DefaultRenderersFactory(context) {
 
     init {
@@ -1574,7 +1592,7 @@ private class MelodiaRenderersFactory(
         DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(true)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-            .setAudioProcessors(arrayOf(carEqProcessor))
+            .setAudioProcessors(arrayOf(jamesDspProcessor))
             .setAudioOutputProvider(
                 TrackGainAudioOutputProvider(
                     UsbAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(context).build(), usbAudio),
