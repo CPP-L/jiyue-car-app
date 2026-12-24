@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.dp
 val LocalMelodiaStatusBarConsumed = compositionLocalOf { false }
 val LocalMelodiaNavigationBarConsumed = compositionLocalOf { false }
 
+// 极越车机顶栏与底部 Dock 的物理像素安全区（按根窗口原始密度计算），供独立 Window 的 ModalBottomSheet 避让遮挡
+val LocalCarSafeTopPx = compositionLocalOf { 0 }
+val LocalCarSafeBottomPx = compositionLocalOf { 0 }
+
 @Composable
 fun melodiaStatusBarTopPadding(): Dp =
     if (LocalMelodiaStatusBarConsumed.current) 0.dp

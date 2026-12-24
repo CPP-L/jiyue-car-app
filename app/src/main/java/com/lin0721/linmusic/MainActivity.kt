@@ -448,6 +448,9 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+                        val safeTopPx = with(baseDensity) { safeTopDp.roundToPx() }
+                        val safeBottomPx = with(baseDensity) { safeBottomDp.roundToPx() }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -469,7 +472,9 @@ class MainActivity : ComponentActivity() {
                             CompositionLocalProvider(
                                 LocalMelodiaPalette provides palette,
                                 LocalMelodiaStatusBarConsumed provides applyCarSafeArea,
-                                LocalMelodiaNavigationBarConsumed provides applyCarSafeArea
+                                LocalMelodiaNavigationBarConsumed provides applyCarSafeArea,
+                                com.lin0721.linmusic.core.ui.theme.LocalCarSafeTopPx provides safeTopPx,
+                                com.lin0721.linmusic.core.ui.theme.LocalCarSafeBottomPx provides safeBottomPx
                             ) {
                                 ThemeRevealHost(themeKey = palette to LocalSkinBackdrop.current, enabled = uiMotion.enabled) {
                                     // 首次启动页走完前不进主界面；偏好未读出时先铺主题底色
