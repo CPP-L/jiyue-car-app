@@ -58,7 +58,7 @@ jobs:
             if [ "$run_android" = true ]; then
               tasks+=(":app:testDebugUnitTest")
             fi
-            if [ "$run_desktop" = true ]; then
+            if [ "$run_desktop" = true ] && grep -Eq '^[[:space:]]*include\(":desktopApp"\)' settings.gradle.kts; then
               tasks+=(":desktopApp:test" ":desktopApp:compileKotlin")
             fi
 

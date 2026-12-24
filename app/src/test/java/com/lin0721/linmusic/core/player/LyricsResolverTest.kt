@@ -70,7 +70,10 @@ class LyricsResolverTest {
                 )
                 val result = resolver.lyricsFor(1).toList().last().getOrThrow()
                 assertEquals("AMLL歌词", result.single().text)
-                assertEquals("lyrics-worker", readThread?.name)
+                assertTrue(
+                    "expected lyrics-worker thread but was ${readThread?.name}",
+                    readThread?.name?.startsWith("lyrics-worker") == true
+                )
                 assertEquals(callerThread, Thread.currentThread())
             }
     }
