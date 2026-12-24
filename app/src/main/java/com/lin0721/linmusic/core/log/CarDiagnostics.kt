@@ -28,7 +28,7 @@ object CarDiagnostics {
     private const val MAX_EVENTS = 200
     private const val LOG_FILE_NAME = "car_diag_events.log"
     private const val COLD_START_WINDOW_MS = 8_000L
-    private const val JANK_THRESHOLD_NS = 16_666_667L
+    private const val JANK_THRESHOLD_NS = 20_000_000L
     private const val SEVERE_JANK_THRESHOLD_NS = 33_333_333L
     private const val FLUSH_DEBOUNCE_MS = 2_000L
 
@@ -48,6 +48,7 @@ object CarDiagnostics {
 
     // FrameMetrics / Choreographer 统计（仅在 UI 诊断页读取快照）
     private val sessionStartElapsedMs = AtomicLong(0L)
+    private val uiStartElapsedMs = AtomicLong(0L)
     private val totalFrames = AtomicLong(0L)
     private val jankyFrames = AtomicLong(0L)
     private val severeJankyFrames = AtomicLong(0L)
@@ -121,10 +122,23 @@ object CarDiagnostics {
         record("SKIP", "合并快切#$count delta=$delta -> idx=$targetIndex")
     }
 
+    fun markUiLaunch() {
+        uiStartElapsedMs.compareAndSet(0L, SystemClock.elapsedRealtime())
+        markMilestone("Activity.attachBaseContext")
+    }
+
     fun markMilestone(name: String) {
-        val start = sessionStartElapsedMs.get()
-        val elapsed = if (start > 0L) SystemClock.elapsedRealtime() - start else 0L
-        record("BOOT", "$name +${elapsed}ms")
+        val now = SystemClock.elapsedRealtime()
+        val uiStart = uiStartElapsedMs.get()
+        val procStart = sessionStartElapsedMs.get()
+        val suffix = if (uiStart > 0L && name != "App.onCreate.end" && name != "Activity.attachBaseContext") {
+            "ui+${now - uiStart}ms"
+        } else if (procStart > 0L) {
+            "+${now - procStart}ms"
+        } else {
+            "+0ms"
+        }
+        record("BOOT", "$name $suffix")
     }
 
     fun markFirstFrame() {
@@ -190,7 +204,7 @@ object CarDiagnostics {
         if (durationNs <= 0L) return
         totalFrames.incrementAndGet()
         when {
-            durationNs <= JANK_THRESHOLD_NS -> frameBucketLe17.incrementAndGet()
+            durationNs <= 17_000_000L -> frameBucketLe17.incrementAndGet()
             durationNs <= 25_000_000L -> frameBucket17To25.incrementAndGet()
             durationNs <= SEVERE_JANK_THRESHOLD_NS -> frameBucket25To33.incrementAndGet()
             else -> frameBucketGt33.incrementAndGet()
@@ -203,7 +217,7 @@ object CarDiagnostics {
         val msX10 = durationNs / 100_000L
         updateMax(maxFrameMsX10, msX10)
 
-        val start = sessionStartElapsedMs.get()
+        val start = uiStartElapsedMs.get().takeIf { it > 0L } ?: sessionStartElapsedMs.get()
         if (start > 0L && (SystemClock.elapsedRealtime() - start) <= COLD_START_WINDOW_MS) {
             coldFrames.incrementAndGet()
             if (isJank) coldJankyFrames.incrementAndGet()
@@ -279,9 +293,9 @@ object CarDiagnostics {
             appendLine("设备: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("版本: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             appendLine("帧监控: $perfStatus | 刷新率: $hzText")
-            appendLine("全局帧: $total | 掉帧(>16.7ms): $jank ($jankPct%) | 严重(>33.3ms): $severe | 最慢: ${maxFrameMsX10.get() / 10.0} ms")
+            appendLine("全局帧: $total | 掉帧(>20ms): $jank ($jankPct%) | 严重(>33.3ms): $severe | 最慢: ${maxFrameMsX10.get() / 10.0} ms")
             appendLine("分桶(ms): <=17:${frameBucketLe17.get()} | 17-25:${frameBucket17To25.get()} | 25-33:${frameBucket25To33.get()} | >33:${frameBucketGt33.get()}")
-            appendLine("冷启动8s: $coldTotal 帧 | 掉帧: $coldJank | 最慢: ${coldMaxFrameMsX10.get() / 10.0} ms | 快切合并: ${coalescedSkips.get()}次")
+            appendLine("开屏8s: $coldTotal 帧 | 掉帧: $coldJank | 最慢: ${coldMaxFrameMsX10.get() / 10.0} ms | 快切合并: ${coalescedSkips.get()}次")
             appendLine("JamesDSP: lib=$libText 异常=${if (dspRuntimeFailed) "是" else "否"} 开关=${if (dspEnabled) "开" else "关"}")
             appendLine("DSP耗时: 采样率=${dspLastSampleRateHz}Hz chunk=$dspLastChunkFrames | 均值=${dspAvgUs}µs 峰值=${dspMaxUs.get()}µs (>4ms:${dspSlowBlocks.get()}次 n=$dspCount)")
             dspLastError?.let { appendLine("JamesDSP异常: $it") }

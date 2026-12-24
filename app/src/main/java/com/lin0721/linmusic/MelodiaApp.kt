@@ -498,20 +498,26 @@ fun MelodiaApp() {
     val windowSizeClass = rememberMelodiaWindowSizeClass()
     // 方向维度，与宽度断点独立组合
     val orientationClass = rememberMelodiaOrientationClass()
-    // Expanded 断点下播放器是否展开为常驻侧栏面板；与手机端 playerSheet 完全独立的状态机。
-    // 面板在任意页面都保持展开态（不局限于 Tab 根页面）
-    var isPanelExpanded by remember { mutableStateOf(false) }
+    val isCarContext = LocalContext.current
+    val isJiyueCarEnv = remember(isCarContext) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(isCarContext)
+    }
     // 宽屏下是否用侧栏面板承载播放页；否则与手机一样走底部上滑的全屏播放页
     val usePanel = windowSizeClass == MelodiaWindowSizeClass.Expanded && when (playerPageMode) {
         SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN -> false
         SettingsPreferences.PLAYER_PAGE_MODE_SIDE -> true
         else -> orientationClass == MelodiaOrientationClass.Landscape
     }
+    // 极越车机宽屏：首帧即处于左播右逛停靠态，消除冷启动“先全宽再骤缩”的整屏重排掉帧
+    val initialCarDocked = usePanel && isJiyueCarEnv && sidePlayerPinned
+    // Expanded 断点下播放器是否展开为常驻侧栏面板；与手机端 playerSheet 完全独立的状态机。
+    // 面板在任意页面都保持展开态（不局限于 Tab 根页面）
+    var isPanelExpanded by remember { mutableStateOf(initialCarDocked) }
     val isPanelVisible = usePanel && isPanelExpanded
     // 面板展开分两段：rise 从迷你条位置向上长到全高（浮在内容区之上）；长满后内容区在面板遮挡下一帧切换为
     // 让位态（宽度、页面密度、卡片边距、底栏长度同时到位）。收起时先在面板遮挡下切回全宽，再让面板缩回迷你条
-    val panelRise = remember { Animatable(0f) }
-    var isPanelDocked by remember { mutableStateOf(false) }
+    val panelRise = remember { Animatable(if (initialCarDocked) 1f else 0f) }
+    var isPanelDocked by remember { mutableStateOf(initialCarDocked) }
     var snapNextPanelOpen by remember { mutableStateOf(false) }
     // 面板铺满全屏：由面板左上角的侧栏按钮切换；面板收起或离开 Expanded 时一并退出
     var isPanelFullscreen by remember { mutableStateOf(false) }
@@ -564,9 +570,9 @@ fun MelodiaApp() {
                 }
                 PanelRiseIntent.Open -> {
                     riseBackPhase = PanelBackPhase.Idle
-                    if (snapNextPanelOpen) {
+                    if (snapNextPanelOpen || panelRise.value >= 0.999f) {
                         snapNextPanelOpen = false
-                        panelRise.snapTo(1f)
+                        if (panelRise.value < 1f) panelRise.snapTo(1f)
                     } else {
                         panelRise.animateTo(1f, latestMotion.spec(PanelRiseSpec))
                     }
@@ -594,7 +600,7 @@ fun MelodiaApp() {
         if (usePanel && playerSheet.isOpen) playerSheet.animateTo(false, 0f)
     }
     val isPanelShown by remember { derivedStateOf { panelRise.value > 0f } }
-    var hasPanelBeenShown by remember { mutableStateOf(false) }
+    var hasPanelBeenShown by remember { mutableStateOf(initialCarDocked) }
     LaunchedEffect(isPanelShown) {
         if (isPanelShown) hasPanelBeenShown = true
     }
@@ -646,10 +652,6 @@ fun MelodiaApp() {
         }
     }
 
-    val isCarContext = LocalContext.current
-    val isJiyueCarEnv = remember(isCarContext) {
-        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(isCarContext)
-    }
     val basePanelWidth = rememberMelodiaPlayerPanelWidth()
     val carScreenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     val panelWidth = if (isJiyueCarEnv) {
@@ -659,8 +661,8 @@ fun MelodiaApp() {
     }
     // 主页面内容层的实际宽度，用于算出播放面板铺满全屏时的卡片宽度
     var contentLayerWidth by remember { mutableStateOf(0.dp) }
-    // 极越车机宽屏：冷启动自动展开左侧常驻播放面板，开箱即用「左播右逛」布局
-    var carPanelAutoOpened by rememberSaveable { mutableStateOf(false) }
+    // 兜底：若设置加载后才切到侧栏模式，仍自动展开一次
+    var carPanelAutoOpened by rememberSaveable { mutableStateOf(initialCarDocked) }
     LaunchedEffect(usePanel, isJiyueCarEnv, sidePlayerPinned, contentLayerWidth) {
         if (usePanel && isJiyueCarEnv && sidePlayerPinned && !carPanelAutoOpened && contentLayerWidth > 0.dp) {
             snapNextPanelOpen = true

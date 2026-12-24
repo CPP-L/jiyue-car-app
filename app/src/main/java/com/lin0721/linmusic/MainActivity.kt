@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
     private var appliedUiScalePercent = UiScale.DEFAULT_PERCENT
 
     override fun attachBaseContext(newBase: Context) {
-        com.lin0721.linmusic.core.log.CarDiagnostics.markMilestone("Activity.attachBaseContext")
+        com.lin0721.linmusic.core.log.CarDiagnostics.markUiLaunch()
         super.attachBaseContext(newBase)
         // Activity 创建时 Koin 已由 Application 启动；车机保持原始 100% 避免覆盖配置触发 onConfigurationChanged 循环 recreate
         appliedUiScalePercent = if (SimoCompanionManager.isJiyueOrHostEnvironment(newBase)) {

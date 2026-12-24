@@ -834,14 +834,6 @@ private fun FullPlayerScreenContent(
         bottomReserve = fillTail,
         paused = pauseStaticLayoutMetrics
     )
-    val coverFitInsetPx = rememberCoverFitInsetPx(
-        listState = listState,
-        // 动态封面激活与插件布局均无需缩小方形封面；过渡期间冻结内缩值避免首帧跳变
-        enabled = pluginFullLayout?.hostContent != false && (fitCoverToViewport || fitCoverAboveNavigationBar),
-        bottomReservePx = if (fitCoverAboveNavigationBar) with(density) { navigationBarBottomPadding.toPx() } else 0f,
-        paused = pauseStaticLayoutMetrics
-    )
-    val coverExtraInset = with(density) { coverFitInsetPx.toDp() }
     // 竖屏全屏：铺开到位后竖排列表放宽到卡片宽度的一定比例并居中，这一帧重排用一次轻微淡入盖住
     val fullscreenColumnMaxWidth = if (fullscreenContentWidth.isSpecified) {
         fullscreenContentWidth * PortraitFullscreenColumnFraction
@@ -1149,6 +1141,22 @@ private fun FullPlayerScreenContent(
 
                 val viewportHeightPx = constraints.maxHeight
                 val statusBarTopPx = with(density) { melodiaStatusBarTopPadding().roundToPx() }
+                val columnWidthPx = if (columnMaxWidth.isSpecified) {
+                    minOf(constraints.maxWidth.toFloat(), with(density) { columnMaxWidth.toPx() })
+                } else {
+                    constraints.maxWidth.toFloat()
+                }
+                val coverFitInsetPx = rememberCoverFitInsetPx(
+                    listState = listState,
+                    // 动态封面激活与插件布局均无需缩小方形封面；过渡期间冻结内缩值避免首帧跳变
+                    enabled = pluginFullLayout?.hostContent != false && (fitCoverToViewport || fitCoverAboveNavigationBar),
+                    bottomReservePx = if (fitCoverAboveNavigationBar) with(density) { navigationBarBottomPadding.toPx() } else 0f,
+                    paused = pauseStaticLayoutMetrics,
+                    columnWidthPx = columnWidthPx,
+                    viewportHeightPx = (viewportHeightPx - statusBarTopPx).coerceAtLeast(0).toFloat(),
+                    showMiniLyric = showMiniLyric
+                )
+                val coverExtraInset = with(density) { coverFitInsetPx.toDp() }
                 val coverColumnVerticalPaddingPx = with(density) { (MelodiaSpacing.md + MelodiaSpacing.sm).roundToPx() }
                 val itemGapTotalPx = if (animatedItemGap > 0.dp) {
                     with(density) { animatedItemGap.roundToPx() } * FullPlayerFillGapCount

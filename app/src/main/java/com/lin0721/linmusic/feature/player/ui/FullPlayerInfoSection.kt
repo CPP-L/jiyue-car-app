@@ -304,6 +304,14 @@ private fun FullPlayerInfoCard(
 // 卡片与大封面共用同一套动效，保持整页打开时的视觉节奏一致
 @Composable
 fun LazyItemScope.FullPlayerItemEnterAnimation(content: @Composable () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val isCarEnv = remember(ctx) {
+        com.lin0721.linmusic.core.vehicle.simo.SimoCompanionManager.isJiyueOrHostEnvironment(ctx)
+    }
+    if (isCarEnv) {
+        content()
+        return
+    }
     val visibleState = remember { MutableTransitionState(false) }
     visibleState.targetState = true
     AnimatedVisibility(
