@@ -17,8 +17,8 @@ class PlayerButtonLayoutTest {
     fun `空值解码返回默认配置且左右槽位与工具行与现状一致`() {
         assertEquals(PlayerButtonLayout.DEFAULT, PlayerButtonLayout.decode(null))
         assertEquals(PlayerButtonLayout.DEFAULT, PlayerButtonLayout.decode("   "))
-        assertEquals(PlayerButton.SHUFFLE, PlayerButtonLayout.DEFAULT.leftSlot)
-        assertEquals(PlayerButton.REPEAT, PlayerButtonLayout.DEFAULT.rightSlot)
+        assertEquals(PlayerButton.HEART_MODE, PlayerButtonLayout.DEFAULT.leftSlot)
+        assertEquals(PlayerButton.PLAY_MODE, PlayerButtonLayout.DEFAULT.rightSlot)
 
         val visibleActions = PlayerButtonLayout.DEFAULT.actionButtons
             .filter { it.visible }
@@ -48,8 +48,8 @@ class PlayerButtonLayoutTest {
         val raw = "left=device;right=unknown;actions=more:1,invalid:1,more:0,share:0"
         val decoded = PlayerButtonLayout.decode(raw)
 
-        assertEquals(PlayerButton.SHUFFLE, decoded.leftSlot)
-        assertEquals(PlayerButton.REPEAT, decoded.rightSlot)
+        assertEquals(PlayerButton.HEART_MODE, decoded.leftSlot)
+        assertEquals(PlayerButton.PLAY_MODE, decoded.rightSlot)
         assertEquals(PlayerButton.ACTION_CANDIDATES.size, decoded.actionButtons.size)
         assertEquals(PlayerButton.MORE, decoded.actionButtons[0].item)
         assertTrue(decoded.actionButtons[0].visible)
@@ -162,13 +162,13 @@ class PlayerButtonLayoutTest {
     fun `可视化编辑纯逻辑支持槽位替换工具行显隐切换与排序`() {
         val base = PlayerButtonLayout.DEFAULT
 
-        val leftReplaced = PlayerButtonLayout.replaceSlot(base, PlayerLayoutEditTarget.LEFT_SLOT, PlayerButton.HEART_MODE)
-        assertEquals(PlayerButton.HEART_MODE, leftReplaced.leftSlot)
-        assertEquals(PlayerButton.REPEAT, leftReplaced.rightSlot)
+        val leftReplaced = PlayerButtonLayout.replaceSlot(base, PlayerLayoutEditTarget.LEFT_SLOT, PlayerButton.SHUFFLE)
+        assertEquals(PlayerButton.SHUFFLE, leftReplaced.leftSlot)
+        assertEquals(PlayerButton.PLAY_MODE, leftReplaced.rightSlot)
 
         // 工具行专用按钮不能放进槽位
         val invalidSlot = PlayerButtonLayout.replaceSlot(leftReplaced, PlayerLayoutEditTarget.RIGHT_SLOT, PlayerButton.QUEUE)
-        assertEquals(PlayerButton.REPEAT, invalidSlot.rightSlot)
+        assertEquals(PlayerButton.PLAY_MODE, invalidSlot.rightSlot)
 
         // 切换工具行显隐
         val toggledMore = PlayerButtonLayout.toggleActionButton(invalidSlot, PlayerButton.MORE)
